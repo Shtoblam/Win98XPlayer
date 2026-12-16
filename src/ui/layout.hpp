@@ -53,6 +53,10 @@ inline constexpr RECT transportWell{91, 364, 278, 397};
 inline constexpr int transportButtonWidth = 34;
 inline constexpr int transportButtonHeight = 30;
 inline constexpr int transportInset = 3;
+inline constexpr int transportGroupLeft =
+    transportWell.left + ((transportWell.right - transportWell.left) -
+                          transportButtonWidth * 3 + 1) / 2;
+inline constexpr int transportButtonTop = 367;
 
 // Floating playlist window: compact by default, but independently resizable.
 // Keep the 3:2 design ratio so the bitmap remains predictable at every size.
@@ -79,7 +83,13 @@ inline constexpr std::array<RECT, static_cast<std::size_t>(Control::Count)> cont
     {130, 24, 181, 44}, {181, 24, 239, 44}, {239, 24, 282, 44},
     {330, 4, 346, 20}, {350, 4, 366, 20},
     {20, 336, 350, 354},
-    {94, 367, 128, 397}, {128, 367, 162, 397}, {162, 367, 196, 397}, {21, 416, 221, 438},
+    {transportGroupLeft, transportButtonTop,
+     transportGroupLeft + transportButtonWidth, transportButtonTop + transportButtonHeight},
+    {transportGroupLeft + transportButtonWidth, transportButtonTop,
+     transportGroupLeft + transportButtonWidth * 2, transportButtonTop + transportButtonHeight},
+    {transportGroupLeft + transportButtonWidth * 2, transportButtonTop,
+     transportGroupLeft + transportButtonWidth * 3, transportButtonTop + transportButtonHeight},
+    {21, 416, 221, 438},
     {17, 454, 45, 474}, {48, 454, 76, 474}, {79, 454, 107, 474},
     {110, 454, 138, 474}, {141, 454, 169, 474}, {318, 451, 350, 477},
     {17, 293, 351, 315}, {17, 316, 351, 338}, {17, 339, 351, 361},
