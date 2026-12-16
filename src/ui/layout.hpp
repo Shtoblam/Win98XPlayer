@@ -46,9 +46,8 @@ inline constexpr RECT statusPanel{171, 453, 313, 475};
 inline constexpr RECT importPanel{19, 224, 350, 249};
 inline constexpr RECT importBar{24, 242, 277, 246};
 
-// Transport: one tight, equal-sized square button per action (34x30 each).
-// They sit flush inside the shared sunken well [91,364 .. 278,397]: 1px outer
-// bevel + 2px inner face on each side, so the buttons fill it edge-to-edge.
+// Transport: three equal-sized buttons (34x30), centred as a group inside
+// the shared sunken well. Keep the group geometry derived from the well width.
 inline constexpr RECT transportWell{91, 364, 278, 397};
 inline constexpr int transportButtonWidth = 34;
 inline constexpr int transportButtonHeight = 30;
