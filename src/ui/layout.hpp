@@ -54,23 +54,25 @@ inline constexpr int transportButtonWidth = 34;
 inline constexpr int transportButtonHeight = 30;
 inline constexpr int transportInset = 3;
 
-// Floating (detachable) playlist window geometry. Sized to match the main
-// player exactly so the two windows snap edge-to-edge cleanly.
-inline constexpr int playlistWidth = width;
-inline constexpr int playlistHeight = height;
+// Floating playlist window: compact by default, but independently resizable.
+// Keep the 3:2 design ratio so the bitmap remains predictable at every size.
+inline constexpr int playlistWidth = 369;
+inline constexpr int playlistHeight = 246;
+inline constexpr int playlistMinWidth = 320;
+inline constexpr int playlistMinHeight = 213;
 inline constexpr RECT playlistDesign{0, 0, playlistWidth, playlistHeight};
 inline constexpr RECT playlistCaption{0, 0, playlistWidth, 22};
 
-// Playlist window controls (coordinates are relative to the playlist window).
+// Playlist window controls (coordinates are relative to the playlist design).
 inline constexpr RECT plClose{326, 3, 344, 19};
-inline constexpr RECT plListBorder{5, 56, 364, 448};
-inline constexpr RECT plListArea{7, 58, 362, 446};
+inline constexpr RECT plListBorder{5, 31, 364, 196};
+inline constexpr RECT plListArea{7, 33, 362, 194};
 inline constexpr int plRowHeight = 30;
 inline constexpr int playlistRowHeight = plRowHeight;
-inline constexpr int plStatusY = 454;
-inline constexpr RECT plAdd{6, 450, 76, 476};
-inline constexpr RECT plSave{82, 450, 152, 476};
-inline constexpr RECT plClear{158, 450, 228, 476};
+inline constexpr RECT plAdd{6, 207, 74, 237};
+inline constexpr RECT plSave{80, 207, 148, 237};
+inline constexpr RECT plClear{154, 207, 222, 237};
+inline constexpr RECT plStatus{230, 208, 360, 236};
 
 inline constexpr std::array<RECT, static_cast<std::size_t>(Control::Count)> controls = {{
     {}, {5, 24, 45, 44}, {45, 24, 84, 44}, {84, 24, 130, 44},
@@ -126,19 +128,20 @@ inline RECT popupRow(int menu, std::size_t index) {
 
 class Viewport {
 public:
-    explicit Viewport(RECT client = design) {
+    explicit Viewport(RECT client = design, int designWidth = width, int designHeight = height)
+        : designWidth_(std::max(1, designWidth)), designHeight_(std::max(1, designHeight)) {
         const auto w = std::max(1L, client.right - client.left);
         const auto h = std::max(1L, client.bottom - client.top);
-        const auto drawWidth = std::min(w, std::max(1L, h * width / height));
-        const auto drawHeight = std::min(h, std::max(1L, w * height / width));
+        const auto drawWidth = std::min(w, std::max(1L, h * designWidth_ / designHeight_));
+        const auto drawHeight = std::min(h, std::max(1L, w * designHeight_ / designWidth_));
         const auto left = client.left + (w - drawWidth) / 2;
         const auto top = client.top + (h - drawHeight) / 2;
         area = {left, top, left + drawWidth, top + drawHeight};
     }
 
     [[nodiscard]] POINT point(POINT client) const {
-        const auto x = (client.x - area.left) * width;
-        const auto y = (client.y - area.top) * height;
+        const auto x = (client.x - area.left) * designWidth_;
+        const auto y = (client.y - area.top) * designHeight_;
         const auto w = area.right - area.left;
         const auto h = area.bottom - area.top;
         return {x >= 0 ? x / w : (x - w + 1) / w, y >= 0 ? y / h : (y - h + 1) / h};
@@ -147,12 +150,16 @@ public:
     [[nodiscard]] RECT pixels(RECT rect) const {
         const auto w = area.right - area.left;
         const auto h = area.bottom - area.top;
-        return {area.left + rect.left * w / width, area.top + rect.top * h / height,
-                area.left + (rect.right * w + width - 1) / width,
-                area.top + (rect.bottom * h + height - 1) / height};
+        return {area.left + rect.left * w / designWidth_, area.top + rect.top * h / designHeight_,
+                area.left + (rect.right * w + designWidth_ - 1) / designWidth_,
+                area.top + (rect.bottom * h + designHeight_ - 1) / designHeight_};
     }
 
     RECT area{};
+
+private:
+    int designWidth_;
+    int designHeight_;
 };
 
 } // namespace layout
