@@ -159,7 +159,7 @@ void drawText(HDC dc, const std::wstring& value, RECT rect, int height,
     if (value.empty()) return;
     const GdiObject font(CreateFontW(height, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL,
         underline ? TRUE : FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face), DeleteObject);
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face), DeleteObject);
     const SelectedObject selected(dc, font.get());
     if (!SetBkMode(dc, TRANSPARENT) || SetTextColor(dc, color) == CLR_INVALID ||
         !DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &rect, format | DT_NOPREFIX))
