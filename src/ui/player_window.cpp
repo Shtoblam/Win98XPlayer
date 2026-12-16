@@ -976,11 +976,11 @@ POINT PlayerWindow::designPoint(LPARAM point) const {
 
 POINT PlayerWindow::designPoint(POINT point) const {
     point = viewport_.point(point);
-    constexpr int innerWidth = layout::width - 8;
+    constexpr int innerWidth = layout::width - 6;
     const int innerHeight = MulDiv(layout::height, innerWidth, layout::width);
     const int offsetY = (layout::height - innerHeight) / 2;
     return {
-        MulDiv(point.x - 4, layout::width, innerWidth),
+        MulDiv(point.x - 3, layout::width, innerWidth),
         MulDiv(point.y - offsetY, layout::height, innerHeight)
     };
 }
@@ -989,7 +989,7 @@ RECT PlayerWindow::designPixels(RECT bounds) const {
     const auto area = viewport_.area;
     const int viewportWidth = static_cast<int>(area.right - area.left);
     const int viewportHeight = static_cast<int>(area.bottom - area.top);
-    constexpr int innerWidth = layout::width - 8;
+    constexpr int innerWidth = layout::width - 6;
     const int innerHeight = MulDiv(viewportHeight, innerWidth, layout::width);
     const int offsetX = (viewportWidth - innerWidth) / 2;
     const int offsetY = (viewportHeight - innerHeight) / 2;
@@ -1405,11 +1405,11 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
 
 LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     const auto playlistDesignPoint = [](POINT point, int height) {
-        constexpr int innerWidth = layout::playlistWidth - 8;
+        constexpr int innerWidth = layout::playlistWidth - 6;
         const int innerHeight = MulDiv(height, innerWidth, layout::playlistWidth);
         const int offsetY = (height - innerHeight) / 2;
         return POINT{
-            MulDiv(point.x - 4, layout::playlistWidth, innerWidth),
+            MulDiv(point.x - 3, layout::playlistWidth, innerWidth),
             MulDiv(point.y - offsetY, height, innerHeight)
         };
     };
