@@ -6,6 +6,7 @@
 #include "ui/renderer.hpp"
 
 #include <shellapi.h>
+#include <memory>
 #include <utility>
 
 namespace xpplayer::ui {
@@ -47,6 +48,7 @@ private:
     void showMessage(const wchar_t* title, const wchar_t* message, UINT icon);
     void runCommand(int command);
     void changeTopmost(bool enabled);
+    void syncPlaylistZOrder();
     void closeMenu();
     void openMenu(int index, bool keyboard);
     void changeMenuRow(int direction);
@@ -67,10 +69,9 @@ private:
     void finishDrag(POINT point);
     Control controlAt(POINT design) const;
     POINT designPoint(LPARAM point) const;
+    POINT designPoint(POINT point) const;
+    RECT designPixels(RECT bounds) const;
     RECT clientRect() const;
-    bool playlistControlAt(POINT design, Control& control) const;
-    RECT playlistRowRect(int slot, RECT client) const;
-
     // Floating playlist window (detachable, magnetic docking).
     void createPlaylistWindow();
     void destroyPlaylistWindow();
@@ -78,7 +79,7 @@ private:
     void updatePlaylistPlacement();
     void syncDockedPlaylist();
     void invalidatePlaylist();
-    void drawPlaylistDesign(HDC reference);
+    int visiblePlaylistRows() const;
     void paintPlaylist(HWND window, HDC target, const RECT& update, bool full);
 
     Application& app_;
@@ -96,11 +97,8 @@ private:
     HGDIOBJ playlistBackOriginal_ = nullptr;
     int playlistBackWidth_ = 0;
     int playlistBackHeight_ = 0;
-    HDC playlistDesignDc_ = nullptr;
-    HBITMAP playlistDesignBitmap_ = nullptr;
-    HGDIOBJ playlistDesignOriginal_ = nullptr;
-
     IconAtlas icons_;
+    std::unique_ptr<Gdiplus::Bitmap> placeholderCover_;
     View view_;
     Canvas canvas_;
     // Double-buffered client surface: the whole client (face colour + viewport)

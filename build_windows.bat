@@ -100,7 +100,8 @@ echo.
 echo Build complete:
 echo %ROOT%build-vs2026-clang\XP Mini Player.exe
 echo.
-echo The executable does not need a project assets folder.
+echo Keep the generated assets folder beside the executable.
+echo It contains the no-track cover and optional icon overrides.
 echo.
 pause
 exit /b 0

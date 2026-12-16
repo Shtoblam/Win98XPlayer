@@ -1,6 +1,7 @@
 #include "ui/icon_atlas.hpp"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <vector>
 
@@ -9,45 +10,33 @@
 
 namespace xpplayer::ui {
 namespace fs = std::filesystem;
-
 namespace {
-
 std::wstring appDataDirectory() {
     wchar_t buffer[MAX_PATH] = {};
     const DWORD length = GetEnvironmentVariableW(L"APPDATA", buffer, MAX_PATH);
-    if (length > 0 && length < MAX_PATH) return fs::path(buffer) / L"XP Mini Player";
+    if (length > 0 && length < MAX_PATH)
+        return (fs::path(buffer) / L"XP Mini Player").wstring();
     return {};
 }
-
 std::wstring executableDirectory() {
     wchar_t buffer[32768] = {};
     const DWORD length = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
     if (length == 0 || length >= std::size(buffer)) return {};
     return fs::path(buffer).parent_path().wstring();
 }
-
 } // namespace
 
-IconAtlas::~IconAtlas() {
-    for (auto& [name, entry] : entries_)
-        if (entry.bitmap) DeleteObject(entry.bitmap);
-}
+IconAtlas::~IconAtlas() { reload(); }
 
-std::wstring IconAtlas::defaultIconDirectory() {
-    return L"assets\\icons";
-}
+std::wstring IconAtlas::defaultIconDirectory() { return L"assets\\icons"; }
 
 HBITMAP IconAtlas::loadImage(const std::wstring& path, int& width, int& height) {
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
-    Gdiplus::Bitmap source(path.c_str());
-    if (source.GetLastStatus() != Gdiplus::Ok) return nullptr;
-    const int sourceWidth = static_cast<int>(source.GetWidth());
-    const int sourceHeight = static_cast<int>(source.GetHeight());
-    if (sourceWidth <= 0 || sourceHeight <= 0) return nullptr;
 
-    // Normalise every texture to a 16x16 32bpp top-down DIB so the renderer can
-    // draw it through AlphaBlend at design size regardless of source size
-    // (16x16 is used 1:1, 32x32 is sampled nearest-neighbour down to 16x16).
+    Gdiplus::Bitmap source(path.c_str());
+    if (source.GetLastStatus() != Gdiplus::Ok ||
+        source.GetWidth() == 0 || source.GetHeight() == 0) return nullptr;
+
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = 16;
@@ -55,36 +44,50 @@ HBITMAP IconAtlas::loadImage(const std::wstring& path, int& width, int& height) 
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
+
     void* bits = nullptr;
     const HDC screen = GetDC(nullptr);
     HBITMAP dib = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, screen);
+    if (screen) ReleaseDC(nullptr, screen);
     if (!dib || !bits) {
         if (dib) DeleteObject(dib);
         return nullptr;
     }
-    const HDC memdc = CreateCompatibleDC(nullptr);
-    if (!memdc) {
+
+    const HDC memory = CreateCompatibleDC(nullptr);
+    if (!memory) {
         DeleteObject(dib);
         return nullptr;
     }
-    const HGDIOBJ old = SelectObject(memdc, dib);
-    Gdiplus::Graphics graphics(memdc);
-    graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
-    graphics.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
-    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    graphics.DrawImage(&source, Gdiplus::Rect(0, 0, 16, 16));
-    graphics.Flush();
-    SelectObject(memdc, old);
-    DeleteDC(memdc);
+    const HGDIOBJ previous = SelectObject(memory, dib);
+    if (!previous || previous == HGDI_ERROR) {
+        DeleteDC(memory);
+        DeleteObject(dib);
+        return nullptr;
+    }
+
+    Gdiplus::Graphics graphics(memory);
+    if (graphics.GetLastStatus() == Gdiplus::Ok) {
+        graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+        graphics.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+        graphics.DrawImage(&source, Gdiplus::Rect(0, 0, 16, 16));
+        graphics.Flush();
+    }
+
+    SelectObject(memory, previous);
+    DeleteDC(memory);
     width = 16;
     height = 16;
     return dib;
 }
 
 void IconAtlas::reload() {
-    for (auto& [name, entry] : entries_)
+    for (auto& [name, entry] : entries_) {
+        (void)name;
         if (entry.bitmap) DeleteObject(entry.bitmap);
+    }
     entries_.clear();
 }
 
@@ -106,66 +109,79 @@ const wchar_t* IconAtlas::toolName(Tool which) {
 }
 
 const IconAtlas::Entry* IconAtlas::find(const std::wstring& name) {
-    auto it = entries_.find(name);
-    if (it != entries_.end() && it->second.bitmap) return &it->second;
-    if (it != entries_.end()) return nullptr; // already tried and missing
+    const auto cached = entries_.find(name);
+    if (cached != entries_.end()) return cached->second.bitmap ? &cached->second : nullptr;
 
     Entry entry;
     std::vector<fs::path> directories;
     const auto appData = appDataDirectory();
     if (!appData.empty()) directories.push_back(fs::path(appData) / L"icons");
+
     const auto exeDir = executableDirectory();
     if (!exeDir.empty()) directories.push_back(fs::path(exeDir) / L"assets" / L"icons");
     directories.push_back(fs::path(L"assets") / L"icons");
 
-    const std::wstring fileName = name + L".png";
+    constexpr std::array<const wchar_t*, 2> extensions{L".png", L".bmp"};
     for (const auto& directory : directories) {
-        int width = 0;
-        int height = 0;
-        if (HBITMAP bitmap = loadImage((directory / fileName).wstring(), width, height)) {
-            entry.bitmap = bitmap;
-            entry.width = width;
-            entry.height = height;
-            break;
+        for (const auto* extension : extensions) {
+            int imageWidth = 0;
+            int imageHeight = 0;
+            const auto path = directory / (name + extension);
+            if (HBITMAP bitmap = loadImage(path.wstring(), imageWidth, imageHeight)) {
+                entry.bitmap = bitmap;
+                entry.width = imageWidth;
+                entry.height = imageHeight;
+                break;
+            }
         }
+        if (entry.bitmap) break;
     }
-    auto [inserted, ok] = entries_.emplace(name, entry);
-    return ok && inserted->second.bitmap ? &inserted->second : nullptr;
+
+    const auto [inserted, wasInserted] = entries_.emplace(name, entry);
+    (void)wasInserted;
+    return inserted->second.bitmap ? &inserted->second : nullptr;
 }
 
-bool IconAtlas::drawTexture(HDC dc, const wchar_t* name, RECT dst, bool pressed, bool enabled) {
-    if (!dc || !name || *name == L'\0') return false;
+bool IconAtlas::drawTexture(HDC dc, const wchar_t* name, RECT dst,
+                            bool pressed, bool enabled) {
+    if (!dc || !name || *name == L'\\0') return false;
     const Entry* entry = find(name);
     if (!entry || !entry->bitmap) return false;
-    RECT target = dst;
-    if (pressed) {
-        target.left += 1;
-        target.top += 1;
-        target.right += 1;
-        target.bottom += 1;
+
+    if (pressed) OffsetRect(&dst, 1, 1);
+    const int width = static_cast<int>(dst.right - dst.left);
+    const int height = static_cast<int>(dst.bottom - dst.top);
+    const int size = std::max(1, std::min(width, height));
+    const int x = dst.left + (width - size) / 2;
+    const int y = dst.top + (height - size) / 2;
+
+    const HDC memory = CreateCompatibleDC(dc);
+    if (!memory) return false;
+    const HGDIOBJ previous = SelectObject(memory, entry->bitmap);
+    if (!previous || previous == HGDI_ERROR) {
+        DeleteDC(memory);
+        return false;
     }
-    // Centre the 16x16 texture inside the destination rectangle.
-    const int cell = std::min(static_cast<int>(target.right - target.left),
-                              static_cast<int>(target.bottom - target.top));
-    const int w = std::max(1, cell);
-    const int x = target.left + (static_cast<int>(target.right - target.left) - w) / 2;
-    const int y = target.top + (static_cast<int>(target.bottom - target.top) - w) / 2;
-    const HDC memdc = CreateCompatibleDC(dc);
-    if (!memdc) return false;
-    const HGDIOBJ old = SelectObject(memdc, entry->bitmap);
-    const BLENDFUNCTION blend{AC_SRC_OVER, 0, enabled ? static_cast<BYTE>(255) : static_cast<BYTE>(110), AC_SRC_ALPHA};
-    const BOOL ok = AlphaBlend(dc, x, y, w, w, memdc, 0, 0, entry->width, entry->height, blend);
-    SelectObject(memdc, old);
-    DeleteDC(memdc);
-    return ok != FALSE;
+
+    const BLENDFUNCTION blend{AC_SRC_OVER, 0,
+        enabled ? static_cast<BYTE>(255) : static_cast<BYTE>(110), AC_SRC_ALPHA};
+    const BOOL result = AlphaBlend(dc, x, y, size, size,
+                                   memory, 0, 0, entry->width, entry->height, blend);
+    SelectObject(memory, previous);
+    DeleteDC(memory);
+    return result != FALSE;
 }
 
 bool IconAtlas::draw(HDC dc, Caption which, RECT dst, bool pressed) {
-    return drawTexture(dc, which == Caption::Minimize ? L"caption_minimize" : L"caption_close", dst, pressed, true);
+    const auto* name = which == Caption::Minimize ? L"caption_minimize" : L"caption_close";
+    return drawTexture(dc, name, dst, pressed, true);
 }
-
 bool IconAtlas::draw(HDC dc, Tool which, RECT dst, bool pressed, bool enabled) {
     return drawTexture(dc, toolName(which), dst, pressed, enabled);
+}
+bool IconAtlas::draw(HDC dc, Mark which, RECT dst, bool pressed) {
+    (void)which;
+    return drawTexture(dc, L"menu_check", dst, pressed, true);
 }
 
 } // namespace xpplayer::ui

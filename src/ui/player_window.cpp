@@ -4,8 +4,12 @@
 #include <windowsx.h>
 #include <oleacc.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 
 #include <cmath>
+#include <filesystem>
+#include <iterator>
+#include <memory>
 #include <utility>
 
 namespace xpplayer::ui {
@@ -22,6 +26,8 @@ constexpr int kDockLeft = 2;
 constexpr int kDockTop = 3;
 constexpr int kDockBottom = 4;
 constexpr wchar_t windowClass[] = L"XPMiniPlayerNativeWindow";
+constexpr auto kDwmwaBorderColor = static_cast<DWMWINDOWATTRIBUTE>(34);
+constexpr COLORREF kDwmColorNone = static_cast<COLORREF>(0xFFFFFFFEu);
 constexpr std::array<const wchar_t*, static_cast<std::size_t>(Control::Count)> controlNames = {
     L"", L"File", L"Edit", L"View", L"Insert", L"Window", L"Help", L"Minimize",
     L"Close player", L"Playback position", L"Previous track", L"Play or pause", L"Next track",
@@ -33,6 +39,35 @@ constexpr std::array<const wchar_t*, static_cast<std::size_t>(Control::Count)> c
 int sliderValue(LONG x, RECT track) {
     const auto distance = std::clamp(x - track.left, 0L, track.right - track.left);
     return static_cast<int>(distance * 1000 / (track.right - track.left));
+}
+
+// Re-run non-client calculation after creation. Without SWP_FRAMECHANGED,
+// Windows can retain the original system frame until the window is resized.
+bool refreshCustomFrame(HWND window) {
+    return SetWindowPos(window, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+}
+
+void suppressDwmBorder(HWND window) noexcept {
+    if (!window) return;
+    // WM_NCACTIVATE's lParam=-1 suppresses Win32 non-client painting. Windows 11
+    // has a separate DWM-drawn border, so disable that decoration as well.
+    (void)DwmSetWindowAttribute(window, kDwmwaBorderColor,
+                                &kDwmColorNone, sizeof(kDwmColorNone));
+}
+
+std::unique_ptr<Gdiplus::Bitmap> loadDefaultCover() {
+    wchar_t modulePath[32768] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, modulePath,
+                                            static_cast<DWORD>(std::size(modulePath)));
+    if (length == 0 || length >= std::size(modulePath)) return {};
+
+    const auto path = std::filesystem::path(modulePath).parent_path() /
+        L"assets" / L"artwork" / L"default-cover.png";
+    auto bitmap = std::make_unique<Gdiplus::Bitmap>(path.c_str());
+    if (bitmap->GetLastStatus() != Gdiplus::Ok ||
+        bitmap->GetWidth() == 0 || bitmap->GetHeight() == 0) return {};
+    return bitmap;
 }
 
 std::int64_t seconds(double value) {
@@ -64,6 +99,8 @@ int PlayerWindow::run(HINSTANCE instance, int showCommand) {
     // The 16x16 icon textures are loaded once here; missing files fall back to
     // the built-in pixel art.  Drop files into assets\icons\ and restart.
     icons_.reload();
+    placeholderCover_ = loadDefaultCover();
+    if (!placeholderCover_) app_.trace(L"Bundled no-track artwork could not be loaded.");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -139,7 +176,7 @@ void PlayerWindow::redraw() {
 
 void PlayerWindow::invalidate(RECT bounds) {
     dirty_ = true;
-    const auto rect = viewport_.pixels(bounds);
+    const auto rect = designPixels(bounds);
     if (hwnd_ && !IsIconic(hwnd_) && !InvalidateRect(hwnd_, &rect, FALSE))
         app_.trace(L"Could not invalidate player controls.");
 }
@@ -187,7 +224,7 @@ void PlayerWindow::paint(HDC target, const RECT& update, bool full) {
         const RECT all{0, 0, client.right, client.bottom};
         FillRect(backDc_, &all, fill);
         DeleteObject(fill);
-        if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_);
+        if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_, placeholderCover_.get());
         if (!canvas_.blit(backDc_, client, viewport_.area)) dirty_ = true;
         const RECT from = full ? all : update;
         if (BitBlt(target, from.left, from.top, from.right - from.left, from.bottom - from.top,
@@ -195,7 +232,7 @@ void PlayerWindow::paint(HDC target, const RECT& update, bool full) {
             return;
     }
     // Fallback: paint directly into the window DC.
-    if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_);
+    if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_, placeholderCover_.get());
     if (dirty_ || !canvas_.present(target, client, viewport_.area)) {
         if (!FillRect(target, &update, GetSysColorBrush(COLOR_BTNFACE)))
             app_.trace(L"Could not paint fallback window background.");
@@ -229,7 +266,7 @@ void PlayerWindow::refresh() {
             current_ = index;
             listSize_ = size;
             selectedPath_ = track ? track->path : std::wstring{};
-            const auto rows = static_cast<std::size_t>(layout::playlistRows);
+            const auto rows = static_cast<std::size_t>(visiblePlaylistRows());
             view_.playlistScroll = std::min(view_.playlistScroll, size > rows ? size - rows : 0);
             if (index && *index < view_.playlistScroll) view_.playlistScroll = *index;
             if (index && *index >= view_.playlistScroll + rows) view_.playlistScroll = *index - rows + 1;
@@ -276,6 +313,15 @@ void PlayerWindow::refresh() {
     if (timeline != view_.timeline) {
         view_.timeline = timeline;
         invalidate(layout::timeline);
+    }
+    std::array<std::uint8_t, 16> spectrum{};
+    const auto rawSpectrum = app_.visualizerLevels();
+    for (std::size_t i = 0; i < spectrum.size(); ++i)
+        spectrum[i] = static_cast<std::uint8_t>(std::clamp(
+            static_cast<int>(std::lround(rawSpectrum[i] * 30.0f)), 0, 30));
+    if (spectrum != view_.visualizer) {
+        view_.visualizer = spectrum;
+        invalidate(layout::visualizerFrame);
     }
     if (view_.focus != Control::None && !visible(view_.focus)) changeFocus(Control::None);
 }
@@ -365,9 +411,20 @@ void PlayerWindow::changeTopmost(bool enabled) {
     if (!SetWindowPos(hwnd_, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
         app_.report(L"COULD NOT CHANGE WINDOW ORDER", GetLastError());
-    } else if (enabled != app_.preferences().alwaysOnTop) {
-        app_.setAlwaysOnTop(enabled);
+        return;
     }
+    if (enabled != app_.preferences().alwaysOnTop) app_.setAlwaysOnTop(enabled);
+    syncPlaylistZOrder();
+}
+
+void PlayerWindow::syncPlaylistZOrder() {
+    if (!playlist_ || !IsWindow(playlist_) || !playlistVisible_ || !hwnd_) return;
+    // A normal playlist is positioned directly above its owner. A topmost
+    // player promotes the owned popup into the topmost group as well.
+    const HWND insertAfter = app_.preferences().alwaysOnTop ? HWND_TOPMOST : hwnd_;
+    if (!SetWindowPos(playlist_, insertAfter, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+        app_.trace(L"Could not synchronize playlist window order.");
 }
 
 void PlayerWindow::runCommand(int command) {
@@ -451,12 +508,14 @@ void PlayerWindow::createPlaylistWindow() {
     if (playlist_) return;
     const int w = layout::playlistWidth;
     const int h = layout::playlistHeight;
-    // Start docked to the right edge of the player.
+    // Start docked to the right edge of the player using the compact default size.
     RECT main{};
     GetWindowRect(hwnd_, &main);
+    // This is an owned popup, not an unrelated floating window. Windows then
+    // keeps it above the player and propagates the owner's topmost state.
     playlist_ = CreateWindowExW(WS_EX_TOOLWINDOW, playlistClass, L"Playlist",
         WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
-        main.right, main.top, w, h, nullptr, nullptr, instance_, this);
+        main.right, main.top, w, h, hwnd_, nullptr, instance_, this);
     if (!playlist_) {
         app_.report(L"COULD NOT CREATE PLAYLIST WINDOW", GetLastError());
         return;
@@ -480,9 +539,13 @@ void PlayerWindow::showPlaylistWindow(bool show) {
         playlistVisible_ = true;
         playlistDockDirty_ = true;
         updatePlaylistPlacement();
+        syncPlaylistZOrder();
         playlistDirty_ = true;
     } else {
         playlistVisible_ = false;
+        if (view_.hovered == Control::CloseQueue || view_.hovered == Control::QueueAdd ||
+            view_.hovered == Control::QueueSave || view_.hovered == Control::QueueClear)
+            view_.hovered = Control::None;
         if (playlist_) ShowWindow(playlist_, SW_HIDE);
     }
     if (playlist_) {
@@ -571,7 +634,7 @@ void PlayerWindow::syncDockedPlaylist() {
 }
 void PlayerWindow::scrollPlaylist(int direction) {
     const auto size = app_.playlist().size();
-    const auto rows = static_cast<std::size_t>(layout::playlistRows);
+    const auto rows = static_cast<std::size_t>(visiblePlaylistRows());
     const auto last = size > rows ? size - rows : 0;
     const auto old = view_.playlistScroll;
     if (direction > 0 && old < last) ++view_.playlistScroll;
@@ -811,37 +874,23 @@ void PlayerWindow::invalidatePlaylist() {
     }
 }
 
-// Renders the 369x479 playlist design into its own cached design surface
-// (separate Canvas, same renderer code).
-void PlayerWindow::drawPlaylistDesign(HDC reference) {
-    if (!playlistDesignDc_) {
-        playlistDesignDc_ = CreateCompatibleDC(reference);
-        if (!playlistDesignDc_) return;
-        playlistDesignBitmap_ = CreateCompatibleBitmap(reference, layout::playlistWidth, layout::playlistHeight);
-        if (playlistDesignBitmap_) playlistDesignOriginal_ = SelectObject(playlistDesignDc_, playlistDesignBitmap_);
-        if (!playlistDesignOriginal_ || playlistDesignOriginal_ == HGDI_ERROR) {
-            if (playlistDesignBitmap_) DeleteObject(playlistDesignBitmap_);
-            DeleteDC(playlistDesignDc_);
-            playlistDesignDc_ = nullptr;
-            playlistDesignBitmap_ = nullptr;
-            playlistDesignOriginal_ = nullptr;
-            return;
-        }
+int PlayerWindow::visiblePlaylistRows() const {
+    RECT client{};
+    if (playlist_ && IsWindow(playlist_) && GetClientRect(playlist_, &client)) {
+        return layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top));
     }
-    if (playlistDesignBitmap_ && playlistDesignOriginal_) canvas_.drawPlaylist(playlistDesignDc_, app_, view_, icons_);
+    return layout::playlistVisibleRows(layout::playlistHeight);
 }
 
-// Paints the playlist window: fills the full client in #C0C0C0, blits the
-// cached 369x479 design (nearest-neighbour when scaled) through a back buffer.
+// Draw the playlist at its real client height. Its list expands while the
+// title and footer stay fixed, avoiding the old 3:2 letterbox scaling.
 void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bool full) {
     RECT client{};
-    GetClientRect(window, &client);
+    if (!GetClientRect(window, &client)) return;
     const int cw = std::max(1L, client.right - client.left);
     const int ch = std::max(1L, client.bottom - client.top);
-    if (playlistDirty_ || !playlistDesignDc_) {
-        drawPlaylistDesign(target);
-        playlistDirty_ = false;
-    }
+    const RECT all{0, 0, cw, ch};
+
     if (!playlistBackDc_ || playlistBackWidth_ != cw || playlistBackHeight_ != ch) {
         if (playlistBackDc_) {
             if (playlistBackOriginal_) SelectObject(playlistBackDc_, playlistBackOriginal_);
@@ -851,39 +900,45 @@ void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bo
         playlistBackDc_ = CreateCompatibleDC(target);
         playlistBackBitmap_ = playlistBackDc_ ? CreateCompatibleBitmap(target, cw, ch) : nullptr;
         playlistBackOriginal_ = playlistBackBitmap_ ? SelectObject(playlistBackDc_, playlistBackBitmap_) : nullptr;
-        playlistBackWidth_ = cw;
-        playlistBackHeight_ = ch;
+        if (!playlistBackDc_ || !playlistBackBitmap_ || !playlistBackOriginal_ ||
+            playlistBackOriginal_ == HGDI_ERROR) {
+            if (playlistBackDc_) DeleteDC(playlistBackDc_);
+            if (playlistBackBitmap_) DeleteObject(playlistBackBitmap_);
+            playlistBackDc_ = nullptr;
+            playlistBackBitmap_ = nullptr;
+            playlistBackOriginal_ = nullptr;
+            playlistBackWidth_ = playlistBackHeight_ = 0;
+        } else {
+            playlistBackWidth_ = cw;
+            playlistBackHeight_ = ch;
+            playlistDirty_ = true;
+        }
     }
+
     if (playlistBackDc_ && playlistBackBitmap_ && playlistBackOriginal_) {
-        const auto fill = CreateSolidBrush(RGB(192, 192, 192));
-        const RECT all{0, 0, cw, ch};
-        FillRect(playlistBackDc_, &all, fill);
-        DeleteObject(fill);
-        if (playlistDesignDc_) {
-            if (cw == layout::playlistWidth && ch == layout::playlistHeight) {
-                BitBlt(playlistBackDc_, 0, 0, cw, ch, playlistDesignDc_, 0, 0, SRCCOPY);
-            } else {
-                const auto vp = layout::Viewport(client);
-                RECT vpArea = vp.area;
-                OffsetRect(&vpArea, -client.left, -client.top);
-                const int vw = vpArea.right - vpArea.left;
-                const int vh = vpArea.bottom - vpArea.top;
-                if (vw > 0 && vh > 0) {
-                    SetStretchBltMode(playlistBackDc_, COLORONCOLOR);
-                    StretchBlt(playlistBackDc_, vpArea.left, vpArea.top, vw, vh,
-                               playlistDesignDc_, 0, 0, layout::playlistWidth, layout::playlistHeight, SRCCOPY);
-                }
+        if (playlistDirty_) {
+            const auto brush = CreateSolidBrush(RGB(192, 192, 192));
+            if (brush) {
+                FillRect(playlistBackDc_, &all, brush);
+                DeleteObject(brush);
             }
+            playlistDirty_ = !canvas_.drawPlaylist(playlistBackDc_, app_, view_, icons_, ch);
         }
         const RECT from = full ? all : update;
         if (BitBlt(target, from.left, from.top, from.right - from.left, from.bottom - from.top,
-                   playlistBackDc_, from.left, from.top, SRCCOPY))
-            return;
+                   playlistBackDc_, from.left, from.top, SRCCOPY)) return;
+        app_.trace(L"Playlist back-buffer copy failed; using direct rendering.");
     }
+
     const auto brush = CreateSolidBrush(RGB(192, 192, 192));
-    FillRect(target, &update, brush);
-    DeleteObject(brush);
+    if (brush) {
+        FillRect(target, &all, brush);
+        DeleteObject(brush);
+    }
+    if (!canvas_.drawPlaylist(target, app_, view_, icons_, ch))
+        app_.trace(L"Playlist direct rendering failed.");
 }
+
 void PlayerWindow::updateDrag(POINT point) {
     if (drag_ == Control::Seek) seekPreview_ = sliderValue(point.x, layout::seekTrack);
     else if (drag_ == Control::Volume) app_.setVolume(sliderValue(point.x, layout::volumeTrack) / 10);
@@ -916,7 +971,41 @@ void PlayerWindow::handleDrop(HDROP drop) {
 }
 
 POINT PlayerWindow::designPoint(LPARAM point) const {
-    return viewport_.point({GET_X_LPARAM(point), GET_Y_LPARAM(point)});
+    return designPoint(POINT{GET_X_LPARAM(point), GET_Y_LPARAM(point)});
+}
+
+POINT PlayerWindow::designPoint(POINT point) const {
+    point = viewport_.point(point);
+    constexpr int innerWidth = layout::width - 6;
+    const int innerHeight = MulDiv(layout::height, innerWidth, layout::width);
+    const int offsetY = (layout::height - innerHeight) / 2;
+    return {
+        MulDiv(point.x - 3, layout::width, innerWidth),
+        MulDiv(point.y - offsetY, layout::height, innerHeight)
+    };
+}
+
+RECT PlayerWindow::designPixels(RECT bounds) const {
+    const auto area = viewport_.area;
+    const int viewportWidth = static_cast<int>(area.right - area.left);
+    const int viewportHeight = static_cast<int>(area.bottom - area.top);
+    constexpr int innerWidth = layout::width - 6;
+    const int innerHeight = MulDiv(viewportHeight, innerWidth, layout::width);
+    const int offsetX = (viewportWidth - innerWidth) / 2;
+    const int offsetY = (viewportHeight - innerHeight) / 2;
+    const auto floorScale = [](LONG value, int extent, int designExtent) {
+        return static_cast<LONG>((static_cast<long long>(value) * extent) / designExtent);
+    };
+    const auto ceilScale = [](LONG value, int extent, int designExtent) {
+        const auto product = static_cast<long long>(value) * extent;
+        return static_cast<LONG>((product + designExtent - 1) / designExtent);
+    };
+    return {
+        area.left + offsetX + floorScale(bounds.left, innerWidth, layout::width),
+        area.top + offsetY + floorScale(bounds.top, innerHeight, layout::height),
+        area.left + offsetX + ceilScale(bounds.right, innerWidth, layout::width),
+        area.top + offsetY + ceilScale(bounds.bottom, innerHeight, layout::height)
+    };
 }
 
 std::wstring PlayerWindow::controlName(Control control) const {
@@ -937,7 +1026,7 @@ std::wstring PlayerWindow::controlValue(Control control) const {
 }
 
 RECT PlayerWindow::controlScreenRect(Control control) const {
-    auto bounds = control == Control::None ? clientRect() : viewport_.pixels(layout::bounds(control));
+    auto bounds = control == Control::None ? clientRect() : designPixels(layout::bounds(control));
     SetLastError(ERROR_SUCCESS);
     if (!MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&bounds), 2) && GetLastError())
         app_.trace(L"Could not map a control to screen coordinates.");
@@ -946,7 +1035,7 @@ RECT PlayerWindow::controlScreenRect(Control control) const {
 
 Control PlayerWindow::controlAtScreen(POINT point) const {
     if (!ScreenToClient(hwnd_, &point)) return Control::None;
-    return controlAt(viewport_.point(point));
+    return controlAt(designPoint(point));
 }
 
 long PlayerWindow::controlState(Control control) const {
@@ -1008,6 +1097,8 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
         case WM_CREATE:
             DragAcceptFiles(hwnd_, TRUE);
+            if (!refreshCustomFrame(hwnd_)) app_.report(L"COULD NOT APPLY PLAYER FRAME", GetLastError());
+            suppressDwmBorder(hwnd_);
             if (!SetTimer(hwnd_, kUiTimer, 120, nullptr)) {
                 app_.report(L"COULD NOT START UI TIMER", GetLastError());
                 return -1;
@@ -1021,11 +1112,28 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 ReleaseDC(hwnd_, dc);
             }
             return 0;
-        case WM_NCCALCSIZE: case WM_NCPAINT: return 0;
+        case WM_NCCALCSIZE:
+            // Removing the native frame requires handling the TRUE form. Let
+            // DefWindowProc handle the RECT-only form.
+            if (wParam) return 0;
+            break;
+        case WM_NCACTIVATE:
+            // Suppress both the legacy non-client frame and the separate DWM
+            // border that otherwise changes colour when focus leaves the player.
+            suppressDwmBorder(hwnd_);
+            if (IsIconic(hwnd_)) break;
+            return DefWindowProcW(hwnd_, message, wParam, static_cast<LPARAM>(-1));
+        case WM_NCPAINT: return 0;
         case WM_ACTIVATE:
-            // Activation changes can make Windows draw a white non-client strip
-            // around our borderless window; force a full repaint right after.
-            if (LOWORD(wParam) != WA_INACTIVE) forceFullRepaint();
+            suppressDwmBorder(hwnd_);
+            if (!IsIconic(hwnd_)) {
+                forceFullRepaint();
+                if (LOWORD(wParam) != WA_INACTIVE) syncPlaylistZOrder();
+            }
+            break;
+        case WM_ACTIVATEAPP:
+            suppressDwmBorder(hwnd_);
+            if (wParam && !IsIconic(hwnd_)) forceFullRepaint();
             break;
         case WM_SYSCOMMAND:
             // No maximize: ignore the system maximise command entirely.
@@ -1064,11 +1172,12 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_NCHITTEST: {
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (!ScreenToClient(hwnd_, &point)) return HTCLIENT;
-            const auto design = viewport_.point(point);
+            const auto design = designPoint(point);
             const auto control = controlAt(design);
             if (control >= Control::Minimize && control <= Control::Close) return HTCLIENT;
             if (!IsZoomed(hwnd_)) {
-                const auto r = clientRect();
+                RECT r{};
+                GetClientRect(hwnd_, &r);
                 const auto grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd_)), 96));
                 const bool left = point.x < grip;
                 const bool right = point.x >= r.right - grip;
@@ -1095,17 +1204,63 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             PlayerWindow::paint(paint.dc, paint.state.rcPaint, false);
             return 0;
         }
-        case WM_LBUTTONDOWN:
-            click(designPoint(lParam));
+        case WM_LBUTTONDOWN: {
+            const auto point = designPoint(lParam);
+            view_.hovered = controlAt(point);
+            redraw();
+            click(point);
             refresh();
             return 0;
-        case WM_MOUSEMOVE:
+        }
+        case WM_MOUSEMOVE: {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd_, 0};
+            TrackMouseEvent(&tracking);
+            const auto point = designPoint(lParam);
+            const auto hovered = controlAt(point);
+            bool menuChanged = false;
+            if (view_.openMenu >= 0) {
+                const int hoveredMenu = layout::menuIndex(hovered);
+                if (hoveredMenu >= 0 && hoveredMenu != view_.openMenu) {
+                    openMenu(hoveredMenu, false);
+                    menuChanged = true;
+                } else {
+                    int row = -1;
+                    const auto& items = menuItems(view_.openMenu);
+                    for (std::size_t i = 0; i < items.size(); ++i) {
+                        if (!items[i].separator &&
+                            layout::contains(layout::popupRow(view_.openMenu, i), point)) {
+                            row = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                    if (row != view_.activeMenuRow) {
+                        view_.activeMenuRow = row;
+                        menuChanged = true;
+                    }
+                }
+            }
+            if (view_.hovered != hovered) {
+                view_.hovered = hovered;
+                menuChanged = true;
+            }
+            if (menuChanged) redraw();
             if (drag_ != Control::None && (wParam & MK_LBUTTON)) {
-                updateDrag(designPoint(lParam));
+                updateDrag(point);
                 refresh();
             } else if (pressed_ != Control::None) {
-                updatePress(designPoint(lParam), (wParam & MK_LBUTTON) != 0);
+                updatePress(point, (wParam & MK_LBUTTON) != 0);
             }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            // Preserve a hover currently owned by the playlist, but repaint
+            // this surface so no stale main-window hover remains visible.
+            if (view_.hovered != Control::CloseQueue &&
+                view_.hovered != Control::QueueAdd &&
+                view_.hovered != Control::QueueSave &&
+                view_.hovered != Control::QueueClear)
+                view_.hovered = Control::None;
+            redraw();
             return 0;
         case WM_LBUTTONUP:
             if (drag_ != Control::None) {
@@ -1181,7 +1336,11 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 if (playlist_ && playlistDockEdge_ != kDockNone) playlistDockDirty_ = true;
             } else {
                 forceFullRepaint();
-                if (playlist_ && playlistVisible_) updatePlaylistPlacement();
+                if (playlist_ && playlistVisible_) {
+                    if (!IsWindowVisible(playlist_)) ShowWindow(playlist_, SW_SHOWNOACTIVATE);
+                    updatePlaylistPlacement();
+                    syncPlaylistZOrder();
+                }
             }
             return 0;
         case WM_MOVE:
@@ -1228,6 +1387,9 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
         SetLastError(ERROR_SUCCESS);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         self->playlist_ = nullptr;
+        self->playlistVisible_ = false;
+        self->playlistDockDirty_ = false;
+        self->playlistDockEdge_ = kDockNone;
         const auto result = DefWindowProcW(hwnd, message, wParam, lParam);
         return result;
     }
@@ -1242,21 +1404,61 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
 }
 
 LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    const auto playlistDesignPoint = [](POINT point, int height) {
+        constexpr int innerWidth = layout::playlistWidth - 6;
+        const int innerHeight = MulDiv(height, innerWidth, layout::playlistWidth);
+        const int offsetY = (height - innerHeight) / 2;
+        return POINT{
+            MulDiv(point.x - 3, layout::playlistWidth, innerWidth),
+            MulDiv(point.y - offsetY, height, innerHeight)
+        };
+    };
+    const auto playlistControlAt = [](POINT point, int height) {
+        if (layout::contains(layout::plClose, point)) return Control::CloseQueue;
+        if (layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point))
+            return Control::QueueAdd;
+        if (layout::contains(layout::playlistActionButton(Control::QueueSave, height), point))
+            return Control::QueueSave;
+        if (layout::contains(layout::playlistActionButton(Control::QueueClear, height), point))
+            return Control::QueueClear;
+        return Control::None;
+    };
     switch (message) {
-        case WM_NCCALCSIZE: case WM_NCPAINT: return 0;
+        case WM_CREATE:
+            if (!refreshCustomFrame(hwnd)) app_.report(L"COULD NOT APPLY PLAYLIST FRAME", GetLastError());
+            suppressDwmBorder(hwnd);
+            playlistDirty_ = true;
+            return 0;
+        case WM_NCCALCSIZE:
+            if (wParam) return 0;
+            break;
+        case WM_NCACTIVATE:
+            suppressDwmBorder(hwnd);
+            if (IsIconic(hwnd)) break;
+            return DefWindowProcW(hwnd, message, wParam, static_cast<LPARAM>(-1));
+        case WM_NCPAINT: return 0;
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO: {
             auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
-            limits->ptMinTrackSize = {layout::playlistWidth, layout::playlistHeight};
-            limits->ptMaxTrackSize = {layout::playlistWidth, layout::playlistHeight};
+            limits->ptMinTrackSize = {layout::playlistWidth, layout::playlistMinHeight};
+            // Lock horizontal tracking while leaving vertical growth unrestricted.
+            limits->ptMaxTrackSize.x = layout::playlistWidth;
             return 0;
         }
         case WM_ACTIVATE:
-            if (LOWORD(wParam) != WA_INACTIVE) {
+            suppressDwmBorder(hwnd);
+            if (!IsIconic(hwnd)) {
                 playlistDirty_ = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
             }
-            return 0;
+            // Let DefWindowProc keep normal keyboard-focus/activation behaviour.
+            break;
+        case WM_ACTIVATEAPP:
+            suppressDwmBorder(hwnd);
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
         case WM_PAINT: {
             const PaintHandle paint{hwnd};
             if (!paint.dc) return 0;
@@ -1268,6 +1470,17 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             // handler commits the edge, this just shows the magnetic feel.
             return 0;
         }
+        case WM_SIZE: {
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto rows = static_cast<std::size_t>(
+                layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top)));
+            const auto size = app_.playlist().size();
+            view_.playlistScroll = std::min(view_.playlistScroll, size > rows ? size - rows : 0);
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         case WM_EXITSIZEMOVE:
             updatePlaylistPlacement();
             playlistDirty_ = true;
@@ -1276,36 +1489,42 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_NCHITTEST: {
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (!ScreenToClient(hwnd, &point)) return HTCLIENT;
-            const auto design = layout::Viewport(clientRect()).point(point);
-            if (layout::contains(layout::plClose, design) || layout::contains(layout::plAdd, design) ||
-                layout::contains(layout::plSave, design) || layout::contains(layout::plClear, design)) return HTCLIENT;
-            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
-            if (layout::contains(layout::plListBorder, design)) return HTCLIENT;
-            const auto r = clientRect();
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int height = static_cast<int>(client.bottom - client.top);
+
+            const auto design = playlistDesignPoint(point, height);
+            // Keep the close/footer controls clickable at the top and bottom edges.
+            if (layout::contains(layout::plClose, design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueAdd, height), design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueSave, height), design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueClear, height), design)) return HTCLIENT;
+
             const int grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd)), 96));
-            const bool left = point.x < grip;
-            const bool right = point.x >= r.right - grip;
-            const bool top = point.y < grip;
-            const bool bottom = point.y >= r.bottom - grip;
-            if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-            if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-            if (left) return HTLEFT;
-            if (right) return HTRIGHT;
+            if (point.y < grip) return HTTOP;
+            if (point.y >= client.bottom - grip) return HTBOTTOM;
+
+            // Side hit zones deliberately remain client area: width never resizes.
+            if (point.x < grip || point.x >= client.right - grip) return HTCLIENT;
+            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
             return HTCLIENT;
         }
         case WM_LBUTTONDOWN: {
-            const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
-            Control hit = Control::None;
-            if (layout::contains(layout::plClose, design)) hit = Control::CloseQueue;
-            else if (layout::contains(layout::plAdd, design)) hit = Control::QueueAdd;
-            else if (layout::contains(layout::plSave, design)) hit = Control::QueueSave;
-            else if (layout::contains(layout::plClear, design)) hit = Control::QueueClear;
-            for (int slot = 0; slot < layout::playlistRows; ++slot) {
-                const RECT row = {layout::plListArea.left + 2,
-                                  layout::plListArea.top + 2 + slot * layout::plRowHeight,
-                                  layout::plListArea.right - 2,
-                                  layout::plListArea.top + 2 + (slot + 1) * layout::plRowHeight};
-                if (layout::contains(row, design)) {
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            const Control hit = playlistControlAt(point, height);
+            if (view_.hovered != hit) {
+                view_.hovered = hit;
+                playlistDirty_ = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+
+            const int rows = layout::playlistVisibleRows(height);
+            for (int slot = 0; slot < rows; ++slot) {
+                if (layout::contains(layout::playlistRowBounds(slot, height), point)) {
                     const auto index = view_.playlistScroll + static_cast<std::size_t>(slot);
                     if (index < app_.playlist().size()) {
                         app_.select(index);
@@ -1323,14 +1542,29 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             }
             return 0;
         }
-        case WM_MOUSEMOVE:
+        case WM_MOUSEMOVE: {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&tracking);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            const auto hovered = playlistControlAt(point, height);
+            if (view_.hovered != hovered) {
+                view_.hovered = hovered;
+                playlistDirty_ = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             if (pressed_ != Control::None) {
-                const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
                 bool inside = false;
-                if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
-                else if (pressed_ == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
-                else if (pressed_ == Control::QueueSave) inside = layout::contains(layout::plSave, design);
-                else if (pressed_ == Control::QueueClear) inside = layout::contains(layout::plClear, design);
+                if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
+                else if (pressed_ == Control::QueueAdd)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point);
+                else if (pressed_ == Control::QueueSave)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueSave, height), point);
+                else if (pressed_ == Control::QueueClear)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueClear, height), point);
                 const auto shown = inside ? pressed_ : Control::None;
                 if (view_.pressed != shown) {
                     view_.pressed = shown;
@@ -1339,18 +1573,38 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
                 }
             }
             return 0;
+        }
+        case WM_MOUSELEAVE:
+            if (view_.hovered == Control::CloseQueue ||
+                view_.hovered == Control::QueueAdd ||
+                view_.hovered == Control::QueueSave ||
+                view_.hovered == Control::QueueClear)
+                view_.hovered = Control::None;
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
         case WM_LBUTTONUP: {
             if (pressed_ == Control::None) return 0;
             const auto hit = pressed_;
             pressed_ = Control::None;
             view_.pressed = Control::None;
             if (GetCapture() == hwnd) ReleaseCapture();
-            const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            view_.hovered = playlistControlAt(point, height);
             bool inside = false;
-            if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
-            else if (hit == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
-            else if (hit == Control::QueueSave) inside = layout::contains(layout::plSave, design);
-            else if (hit == Control::QueueClear) inside = layout::contains(layout::plClear, design);
+            if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
+            else if (hit == Control::QueueAdd)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point);
+            else if (hit == Control::QueueSave)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueSave, height), point);
+            else if (hit == Control::QueueClear)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueClear, height), point);
+
             if (inside) {
                 switch (hit) {
                     case Control::CloseQueue: showPlaylistWindow(false); break;
@@ -1375,7 +1629,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_MOUSEWHEEL: {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? -1 : 1;
             const auto size = app_.playlist().size();
-            const auto rows = static_cast<std::size_t>(layout::playlistRows);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto rows = static_cast<std::size_t>(
+                layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top)));
             const auto last = size > rows ? size - rows : 0;
             if (delta > 0 && view_.playlistScroll < last) ++view_.playlistScroll;
             else if (delta < 0 && view_.playlistScroll > 0) --view_.playlistScroll;
@@ -1396,14 +1653,6 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             playlistBackBitmap_ = nullptr;
             playlistBackOriginal_ = nullptr;
             playlistBackWidth_ = playlistBackHeight_ = 0;
-            if (playlistDesignDc_) {
-                if (playlistDesignOriginal_) SelectObject(playlistDesignDc_, playlistDesignOriginal_);
-                DeleteDC(playlistDesignDc_);
-            }
-            if (playlistDesignBitmap_) DeleteObject(playlistDesignBitmap_);
-            playlistDesignDc_ = nullptr;
-            playlistDesignBitmap_ = nullptr;
-            playlistDesignOriginal_ = nullptr;
             return 0;
         default: break;
     }

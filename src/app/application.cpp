@@ -30,7 +30,7 @@ fs::path playerDirectory() {
 
 Application::Application()
     : directory_(playerDirectory()), sessionFile_(directory_ / L"last-session.m3u8"),
-      log_(directory_ / L"player.log"), media_(log_), library_(directory_ / L"Artwork") {
+      log_(directory_ / L"player.log"), media_(log_), visualizer_(log_), library_(directory_ / L"Artwork") {
     std::error_code error;
     fs::create_directories(directory_, error);
     if (error) log_.code(L"Create application directory", static_cast<unsigned long>(error.value()));
@@ -61,6 +61,7 @@ void Application::start(HWND window) {
 void Application::shutdown() {
     if (!std::exchange(started_, false)) return;
     const auto lastPosition = position();
+    visualizer_.setActive(false);
     media_.shutdown();
     library_.stop();
     artwork_.stop();
@@ -187,8 +188,10 @@ bool Application::openCurrent(bool autoplay, bool selectionChanged, double posit
     const auto* track = playlist_.currentTrack();
     if (!track) return false;
     if (selectionChanged) showArtwork();
+    visualizer_.setActive(false);
     const auto hr = media_.open(track->path, autoplay, position, preferences_.volume, preferences_.muted);
     if (FAILED(hr)) {
+        visualizer_.setActive(false);
         audioFailure(L"Open audio", hr);
         return false;
     }
@@ -197,6 +200,7 @@ bool Application::openCurrent(bool autoplay, bool selectionChanged, double posit
 }
 
 void Application::audioFailure(std::wstring_view operation, HRESULT error) {
+    visualizer_.setActive(false);
     const auto* track = playlist_.currentTrack();
     log_.code(std::wstring(operation) + (track ? L": " + track->path : L""), static_cast<unsigned long>(error));
     setStatus(track ? L"AUDIO ERROR: " + track->title : L"AUDIO PLAYBACK ERROR");
@@ -216,6 +220,7 @@ void Application::processMediaEvents() {
                 changed();
                 break;
             case MediaUpdate::Playing:
+                visualizer_.setActive(true);
                 resetRecovery();
                 setStatus(L"PLAYING");
                 break;
@@ -224,6 +229,7 @@ void Application::processMediaEvents() {
                 if (autoAdvance_) advanceAutomatically();
                 break;
             case MediaUpdate::Ended:
+                visualizer_.setActive(false);
                 resetRecovery();
                 if (preferences_.repeat == RepeatMode::Track) openCurrent(true, false);
                 else {
@@ -294,7 +300,10 @@ void Application::pause() {
     resetRecovery();
     const auto hr = media_.pause();
     if (FAILED(hr)) audioFailure(L"Pause", hr);
-    else setStatus(L"PAUSED");
+    else {
+        visualizer_.setActive(false);
+        setStatus(L"PAUSED");
+    }
 }
 
 void Application::togglePlayPause() {
@@ -310,12 +319,16 @@ void Application::stop() {
     }
     if (media_.phase() == PlaybackPhase::Failed) {
         media_.clear();
+        visualizer_.setActive(false);
         setStatus(L"STOPPED");
         return;
     }
     const auto hr = media_.stop();
     if (FAILED(hr)) audioFailure(L"Stop", hr);
-    else setStatus(L"STOPPED");
+    else {
+        visualizer_.setActive(false);
+        setStatus(L"STOPPED");
+    }
 }
 
 void Application::seek(double seconds) {
@@ -333,7 +346,10 @@ void Application::next() {
     else {
         const auto hr = media_.stop();
         if (FAILED(hr) && media_.phase() != PlaybackPhase::Failed) audioFailure(L"Stop at end of playlist", hr);
-        else setStatus(L"END OF PLAYLIST");
+        else {
+            visualizer_.setActive(false);
+            setStatus(L"END OF PLAYLIST");
+        }
     }
 }
 
@@ -362,6 +378,7 @@ void Application::clear() {
     cancelImport();
     resetRecovery();
     media_.clear();
+    visualizer_.setActive(false);
     playlist_.clear();
     sessionOwned_ = true;
     showArtwork();
