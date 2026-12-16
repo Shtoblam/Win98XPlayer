@@ -475,8 +475,8 @@ void drawButton(HDC dc, Control control, const wchar_t* label, int size, bool bo
              size, bold, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, L"Tahoma");
 }
 
-// Floating playlist window.  Drawn in its own 369x479 design space; the host
-// window translates the controls to device pixels (see playlistControls()).
+// Floating playlist window. Drawn in its own compact 369x246 design space;
+// the host window maps pointer coordinates through the matching viewport.
 struct PlaylistButton {
     Control control;
     RECT rect;
@@ -549,12 +549,11 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view) {
         }
     }
 
-    // Bottom bar: plain black "N tracks" status (no embossed shadow) on the
-    // left, then Add / Save / Clear buttons sized so Clear is never clipped.
-    const int statusY = layout::plStatusY;
+    // Keep the track count in its own footer area; it must not sit underneath
+    // the three action buttons.
     drawText(dc, std::to_wstring(list.size()) + (list.size() == 1 ? L" track" : L" tracks"),
-             {8, statusY, 150, statusY + 22}, 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, L"Tahoma");
+             layout::plStatus, 10, false,
+             DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, L"Tahoma");
     for (const auto& button : playlistControls()) {
         if (button.control == Control::CloseQueue) continue;
         drawPlaylistButton(dc, button.rect, button.label, view.pressed == button.control);
