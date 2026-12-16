@@ -451,7 +451,7 @@ void PlayerWindow::createPlaylistWindow() {
     if (playlist_) return;
     const int w = layout::playlistWidth;
     const int h = layout::playlistHeight;
-    // Start docked to the right edge of the player.
+    // Start docked to the right edge of the player using the compact default size.
     RECT main{};
     GetWindowRect(hwnd_, &main);
     playlist_ = CreateWindowExW(WS_EX_TOOLWINDOW, playlistClass, L"Playlist",
@@ -811,8 +811,7 @@ void PlayerWindow::invalidatePlaylist() {
     }
 }
 
-// Renders the 369x479 playlist design into its own cached design surface
-// (separate Canvas, same renderer code).
+// Renders the compact playlist design into its own cached design surface.
 void PlayerWindow::drawPlaylistDesign(HDC reference) {
     if (!playlistDesignDc_) {
         playlistDesignDc_ = CreateCompatibleDC(reference);
@@ -831,8 +830,8 @@ void PlayerWindow::drawPlaylistDesign(HDC reference) {
     if (playlistDesignBitmap_ && playlistDesignOriginal_) canvas_.drawPlaylist(playlistDesignDc_, app_, view_, icons_);
 }
 
-// Paints the playlist window: fills the full client in #C0C0C0, blits the
-// cached 369x479 design (nearest-neighbour when scaled) through a back buffer.
+// Paints the playlist window: fills the client and scales the compact design
+// through a size-matched back buffer.
 void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bool full) {
     RECT client{};
     GetClientRect(window, &client);
@@ -863,7 +862,7 @@ void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bo
             if (cw == layout::playlistWidth && ch == layout::playlistHeight) {
                 BitBlt(playlistBackDc_, 0, 0, cw, ch, playlistDesignDc_, 0, 0, SRCCOPY);
             } else {
-                const auto vp = layout::Viewport(client);
+                const auto vp = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight);
                 RECT vpArea = vp.area;
                 OffsetRect(&vpArea, -client.left, -client.top);
                 const int vw = vpArea.right - vpArea.left;
@@ -1068,7 +1067,8 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             const auto control = controlAt(design);
             if (control >= Control::Minimize && control <= Control::Close) return HTCLIENT;
             if (!IsZoomed(hwnd_)) {
-                const auto r = clientRect();
+                RECT r{};
+            GetClientRect(hwnd, &r);
                 const auto grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd_)), 96));
                 const bool left = point.x < grip;
                 const bool right = point.x >= r.right - grip;
@@ -1247,8 +1247,9 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO: {
             auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
-            limits->ptMinTrackSize = {layout::playlistWidth, layout::playlistHeight};
-            limits->ptMaxTrackSize = {layout::playlistWidth, layout::playlistHeight};
+            limits->ptMinTrackSize = {layout::playlistMinWidth, layout::playlistMinHeight};
+            // Leave ptMaxTrackSize untouched so Windows can use the monitor's
+            // normal work-area limit instead of locking the playlist size.
             return 0;
         }
         case WM_ACTIVATE:
@@ -1268,6 +1269,11 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             // handler commits the edge, this just shows the magnetic feel.
             return 0;
         }
+        case WM_SIZE:
+            // Rebuild the size-dependent back buffer on the next paint.
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
         case WM_EXITSIZEMOVE:
             updatePlaylistPlacement();
             playlistDirty_ = true;
@@ -1276,7 +1282,9 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_NCHITTEST: {
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (!ScreenToClient(hwnd, &point)) return HTCLIENT;
-            const auto design = layout::Viewport(clientRect()).point(point);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight).point(point);
             if (layout::contains(layout::plClose, design) || layout::contains(layout::plAdd, design) ||
                 layout::contains(layout::plSave, design) || layout::contains(layout::plClear, design)) return HTCLIENT;
             if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
@@ -1294,7 +1302,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             return HTCLIENT;
         }
         case WM_LBUTTONDOWN: {
-            const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
+                                    .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
             Control hit = Control::None;
             if (layout::contains(layout::plClose, design)) hit = Control::CloseQueue;
             else if (layout::contains(layout::plAdd, design)) hit = Control::QueueAdd;
@@ -1325,7 +1336,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         }
         case WM_MOUSEMOVE:
             if (pressed_ != Control::None) {
-                const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
+                                        .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
                 bool inside = false;
                 if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
                 else if (pressed_ == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
@@ -1345,7 +1359,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             pressed_ = Control::None;
             view_.pressed = Control::None;
             if (GetCapture() == hwnd) ReleaseCapture();
-            const auto design = layout::Viewport(clientRect()).point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
+                                    .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
             bool inside = false;
             if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
             else if (hit == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
