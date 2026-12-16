@@ -621,7 +621,7 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) 
     drawTitleBar(dc, {0, 0, layout::width, layout::caption.bottom});
     const auto* current = app.playlist().currentTrack();
     const auto captionText = current ? L"-" + current->title + L"*" : L"-Now playing*";
-    drawText(dc, captionText, {20, 0, 322, layout::caption.bottom}, 11, true,
+    drawText(dc, captionText, {20, 2, 322, layout::caption.bottom}, 11, true,
              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, L"Tahoma");
     drawCaptionButton(dc, atlas, layout::bounds(Control::Minimize), IconAtlas::Caption::Minimize, pressed(Control::Minimize));
     drawCaptionButton(dc, atlas, layout::bounds(Control::Close), IconAtlas::Caption::Close, pressed(Control::Close));
