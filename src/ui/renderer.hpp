@@ -9,6 +9,9 @@
 namespace xpplayer {
 class Application;
 }
+namespace Gdiplus {
+class Bitmap;
+}
 
 namespace xpplayer::ui {
 
@@ -47,7 +50,8 @@ public:
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
 
-    bool draw(HDC target, const Application& app, const View& view, IconAtlas& atlas);
+    bool draw(HDC target, const Application& app, const View& view, IconAtlas& atlas,
+              Gdiplus::Bitmap* placeholderCover);
     bool present(HDC target, RECT client, RECT viewport) const;
 
     // Draws the detached playlist into target at fixed width and current client height.

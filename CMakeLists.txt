@@ -73,7 +73,7 @@ if(WIN32)
     target_compile_definitions(xp-mini-player PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_link_libraries(xp-mini-player PRIVATE
-        xpplayer_library gdiplus gdi32 user32 mf mfplat mfuuid oleaut32 oleacc shell32 shlwapi uuid msimg32
+        xpplayer_library gdiplus gdi32 user32 dwmapi mf mfplat mfuuid oleaut32 oleacc shell32 shlwapi uuid msimg32
     )
     if(MSVC)
         target_link_options(xp-mini-player PRIVATE /MANIFEST:NO)
@@ -81,6 +81,12 @@ if(WIN32)
         target_link_options(xp-mini-player PRIVATE -municode -static)
     endif()
     xpplayer_warnings(xp-mini-player)
+    add_custom_command(TARGET xp-mini-player POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+            "$<TARGET_FILE_DIR:xp-mini-player>/assets"
+        COMMENT "Copying player runtime assets"
+    )
 endif()
 
 if(XPPLAYER_BUILD_TESTS)

@@ -4,8 +4,12 @@
 #include <windowsx.h>
 #include <oleacc.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 
 #include <cmath>
+#include <filesystem>
+#include <iterator>
+#include <memory>
 #include <utility>
 
 namespace xpplayer::ui {
@@ -22,6 +26,8 @@ constexpr int kDockLeft = 2;
 constexpr int kDockTop = 3;
 constexpr int kDockBottom = 4;
 constexpr wchar_t windowClass[] = L"XPMiniPlayerNativeWindow";
+constexpr auto kDwmwaBorderColor = static_cast<DWMWINDOWATTRIBUTE>(34);
+constexpr COLORREF kDwmColorNone = static_cast<COLORREF>(0xFFFFFFFEu);
 constexpr std::array<const wchar_t*, static_cast<std::size_t>(Control::Count)> controlNames = {
     L"", L"File", L"Edit", L"View", L"Insert", L"Window", L"Help", L"Minimize",
     L"Close player", L"Playback position", L"Previous track", L"Play or pause", L"Next track",
@@ -40,6 +46,28 @@ int sliderValue(LONG x, RECT track) {
 bool refreshCustomFrame(HWND window) {
     return SetWindowPos(window, nullptr, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+}
+
+void suppressDwmBorder(HWND window) noexcept {
+    if (!window) return;
+    // WM_NCACTIVATE's lParam=-1 suppresses Win32 non-client painting. Windows 11
+    // has a separate DWM-drawn border, so disable that decoration as well.
+    (void)DwmSetWindowAttribute(window, kDwmwaBorderColor,
+                                &kDwmColorNone, sizeof(kDwmColorNone));
+}
+
+std::unique_ptr<Gdiplus::Bitmap> loadDefaultCover() {
+    wchar_t modulePath[32768] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, modulePath,
+                                            static_cast<DWORD>(std::size(modulePath)));
+    if (length == 0 || length >= std::size(modulePath)) return {};
+
+    const auto path = std::filesystem::path(modulePath).parent_path() /
+        L"assets" / L"artwork" / L"default-cover.png";
+    auto bitmap = std::make_unique<Gdiplus::Bitmap>(path.c_str());
+    if (bitmap->GetLastStatus() != Gdiplus::Ok ||
+        bitmap->GetWidth() == 0 || bitmap->GetHeight() == 0) return {};
+    return bitmap;
 }
 
 std::int64_t seconds(double value) {
@@ -71,6 +99,8 @@ int PlayerWindow::run(HINSTANCE instance, int showCommand) {
     // The 16x16 icon textures are loaded once here; missing files fall back to
     // the built-in pixel art.  Drop files into assets\icons\ and restart.
     icons_.reload();
+    placeholderCover_ = loadDefaultCover();
+    if (!placeholderCover_) app_.trace(L"Bundled no-track artwork could not be loaded.");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -194,7 +224,7 @@ void PlayerWindow::paint(HDC target, const RECT& update, bool full) {
         const RECT all{0, 0, client.right, client.bottom};
         FillRect(backDc_, &all, fill);
         DeleteObject(fill);
-        if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_);
+        if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_, placeholderCover_.get());
         if (!canvas_.blit(backDc_, client, viewport_.area)) dirty_ = true;
         const RECT from = full ? all : update;
         if (BitBlt(target, from.left, from.top, from.right - from.left, from.bottom - from.top,
@@ -202,7 +232,7 @@ void PlayerWindow::paint(HDC target, const RECT& update, bool full) {
             return;
     }
     // Fallback: paint directly into the window DC.
-    if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_);
+    if (dirty_) dirty_ = !canvas_.draw(target, app_, view_, icons_, placeholderCover_.get());
     if (dirty_ || !canvas_.present(target, client, viewport_.area)) {
         if (!FillRect(target, &update, GetSysColorBrush(COLOR_BTNFACE)))
             app_.trace(L"Could not paint fallback window background.");
@@ -372,9 +402,20 @@ void PlayerWindow::changeTopmost(bool enabled) {
     if (!SetWindowPos(hwnd_, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
         app_.report(L"COULD NOT CHANGE WINDOW ORDER", GetLastError());
-    } else if (enabled != app_.preferences().alwaysOnTop) {
-        app_.setAlwaysOnTop(enabled);
+        return;
     }
+    if (enabled != app_.preferences().alwaysOnTop) app_.setAlwaysOnTop(enabled);
+    syncPlaylistZOrder();
+}
+
+void PlayerWindow::syncPlaylistZOrder() {
+    if (!playlist_ || !IsWindow(playlist_) || !playlistVisible_ || !hwnd_) return;
+    // A normal playlist is positioned directly above its owner. A topmost
+    // player promotes the owned popup into the topmost group as well.
+    const HWND insertAfter = app_.preferences().alwaysOnTop ? HWND_TOPMOST : hwnd_;
+    if (!SetWindowPos(playlist_, insertAfter, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+        app_.trace(L"Could not synchronize playlist window order.");
 }
 
 void PlayerWindow::runCommand(int command) {
@@ -461,9 +502,11 @@ void PlayerWindow::createPlaylistWindow() {
     // Start docked to the right edge of the player using the compact default size.
     RECT main{};
     GetWindowRect(hwnd_, &main);
+    // This is an owned popup, not an unrelated floating window. Windows then
+    // keeps it above the player and propagates the owner's topmost state.
     playlist_ = CreateWindowExW(WS_EX_TOOLWINDOW, playlistClass, L"Playlist",
         WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
-        main.right, main.top, w, h, nullptr, nullptr, instance_, this);
+        main.right, main.top, w, h, hwnd_, nullptr, instance_, this);
     if (!playlist_) {
         app_.report(L"COULD NOT CREATE PLAYLIST WINDOW", GetLastError());
         return;
@@ -487,6 +530,7 @@ void PlayerWindow::showPlaylistWindow(bool show) {
         playlistVisible_ = true;
         playlistDockDirty_ = true;
         updatePlaylistPlacement();
+        syncPlaylistZOrder();
         playlistDirty_ = true;
     } else {
         playlistVisible_ = false;
@@ -1045,6 +1089,7 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_CREATE:
             DragAcceptFiles(hwnd_, TRUE);
             if (!refreshCustomFrame(hwnd_)) app_.report(L"COULD NOT APPLY PLAYER FRAME", GetLastError());
+            suppressDwmBorder(hwnd_);
             if (!SetTimer(hwnd_, kUiTimer, 120, nullptr)) {
                 app_.report(L"COULD NOT START UI TIMER", GetLastError());
                 return -1;
@@ -1064,15 +1109,22 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             if (wParam) return 0;
             break;
         case WM_NCACTIVATE:
-            // Keep the activation state, but prevent DefWindowProc from painting
-            // a system frame over our custom, borderless client surface.
+            // Suppress both the legacy non-client frame and the separate DWM
+            // border that otherwise changes colour when focus leaves the player.
+            suppressDwmBorder(hwnd_);
             if (IsIconic(hwnd_)) break;
             return DefWindowProcW(hwnd_, message, wParam, static_cast<LPARAM>(-1));
         case WM_NCPAINT: return 0;
         case WM_ACTIVATE:
-            // Repaint on both activation and deactivation. Windows may invalidate
-            // the custom client edge while focus moves to another application.
-            if (!IsIconic(hwnd_)) forceFullRepaint();
+            suppressDwmBorder(hwnd_);
+            if (!IsIconic(hwnd_)) {
+                forceFullRepaint();
+                if (LOWORD(wParam) != WA_INACTIVE) syncPlaylistZOrder();
+            }
+            break;
+        case WM_ACTIVATEAPP:
+            suppressDwmBorder(hwnd_);
+            if (wParam && !IsIconic(hwnd_)) forceFullRepaint();
             break;
         case WM_SYSCOMMAND:
             // No maximize: ignore the system maximise command entirely.
@@ -1252,7 +1304,11 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 if (playlist_ && playlistDockEdge_ != kDockNone) playlistDockDirty_ = true;
             } else {
                 forceFullRepaint();
-                if (playlist_ && playlistVisible_) updatePlaylistPlacement();
+                if (playlist_ && playlistVisible_) {
+                    if (!IsWindowVisible(playlist_)) ShowWindow(playlist_, SW_SHOWNOACTIVATE);
+                    updatePlaylistPlacement();
+                    syncPlaylistZOrder();
+                }
             }
             return 0;
         case WM_MOVE:
@@ -1299,6 +1355,9 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
         SetLastError(ERROR_SUCCESS);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         self->playlist_ = nullptr;
+        self->playlistVisible_ = false;
+        self->playlistDockDirty_ = false;
+        self->playlistDockEdge_ = kDockNone;
         const auto result = DefWindowProcW(hwnd, message, wParam, lParam);
         return result;
     }
@@ -1335,14 +1394,14 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
     switch (message) {
         case WM_CREATE:
             if (!refreshCustomFrame(hwnd)) app_.report(L"COULD NOT APPLY PLAYLIST FRAME", GetLastError());
+            suppressDwmBorder(hwnd);
             playlistDirty_ = true;
             return 0;
         case WM_NCCALCSIZE:
             if (wParam) return 0;
             break;
         case WM_NCACTIVATE:
-            // Do not let the system redraw a non-client frame on focus changes.
-            // Keep default activation bookkeeping, but suppress its painting.
+            suppressDwmBorder(hwnd);
             if (IsIconic(hwnd)) break;
             return DefWindowProcW(hwnd, message, wParam, static_cast<LPARAM>(-1));
         case WM_NCPAINT: return 0;
@@ -1355,14 +1414,19 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             return 0;
         }
         case WM_ACTIVATE:
-            // The playlist has a custom client frame too, so refresh it when
-            // either window activation state is entered or left.
+            suppressDwmBorder(hwnd);
             if (!IsIconic(hwnd)) {
                 playlistDirty_ = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
                 UpdateWindow(hwnd);
             }
-            return 0;
+            // Let DefWindowProc keep normal keyboard-focus/activation behaviour.
+            break;
+        case WM_ACTIVATEAPP:
+            suppressDwmBorder(hwnd);
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
         case WM_PAINT: {
             const PaintHandle paint{hwnd};
             if (!paint.dc) return 0;

@@ -423,7 +423,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtla
                            view.hovered == button.control);
     }
 }
-void drawCover(HDC dc, Gdiplus::Bitmap* bitmap) {
+void drawCover(HDC dc, Gdiplus::Bitmap* bitmap, Gdiplus::Bitmap* placeholder) {
     const auto frame = layout::coverFrame;
     const auto inner = layout::coverImage;
     fillRect(dc, frame, kFace);
@@ -431,9 +431,10 @@ void drawCover(HDC dc, Gdiplus::Bitmap* bitmap) {
     fillInset(dc, frame, 2, kFace);
     fillRect(dc, inner, RGB(32, 32, 32));
     drawSunken(dc, inner);
-    if (bitmap) {
-        const auto imageWidth = static_cast<double>(bitmap->GetWidth());
-        const auto imageHeight = static_cast<double>(bitmap->GetHeight());
+    auto* artwork = bitmap ? bitmap : placeholder;
+    if (artwork) {
+        const auto imageWidth = static_cast<double>(artwork->GetWidth());
+        const auto imageHeight = static_cast<double>(artwork->GetHeight());
         if (imageWidth > 0 && imageHeight > 0) {
             const int width = inner.right - inner.left - 4;
             const int height = inner.bottom - inner.top - 4;
@@ -446,16 +447,19 @@ void drawCover(HDC dc, Gdiplus::Bitmap* bitmap) {
             Gdiplus::Graphics graphics(dc);
             if (graphics.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor) == Gdiplus::Ok &&
                 graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf) == Gdiplus::Ok &&
-                graphics.DrawImage(bitmap, x, y, w, h) == Gdiplus::Ok) return;
+                graphics.DrawImage(artwork, x, y, w, h) == Gdiplus::Ok) return;
             OutputDebugStringW(L"XP Mini Player: GDI+ cover render failed.\n");
         }
     }
-    fillRect(dc, {168, 126, 181, 176}, RGB(0, 170, 190));
-    fillRect(dc, {181, 126, 190, 132}, RGB(0, 170, 190));
-    fillRect(dc, {159, 169, 174, 178}, RGB(0, 170, 190));
-    fillRect(dc, {174, 169, 181, 175}, RGB(0, 170, 190));
-    drawText(dc, L"NO ARTWORK", {104, 210, 262, 235}, 10, true,
-             DT_SINGLELINE | DT_CENTER | DT_VCENTER, RGB(210, 210, 210), kPixelFont);
+    // Last-resort vector fallback if the bundled image is missing.
+    fillRect(dc, {112, 82, 254, 226}, RGB(24, 48, 72));
+    drawBevel(dc, {112, 82, 254, 226});
+    fillRect(dc, {138, 108, 228, 198}, RGB(192, 192, 192));
+    drawSunken(dc, {138, 108, 228, 198});
+    fillRect(dc, {180, 118, 188, 176}, RGB(0, 0, 128));
+    fillRect(dc, {164, 170, 180, 184}, RGB(0, 0, 128));
+    fillRect(dc, {188, 128, 196, 184}, RGB(0, 0, 128));
+    fillRect(dc, {196, 180, 211, 194}, RGB(0, 0, 128));
 }
 
 void drawImport(HDC dc, const ImportDisplay& progress, const View& view) {
@@ -475,7 +479,8 @@ void drawImport(HDC dc, const ImportDisplay& progress, const View& view) {
                view.pressed == Control::CancelImport, view.hovered == Control::CancelImport);
 }
 
-void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) {
+void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas,
+            Gdiplus::Bitmap* placeholderCover) {
     fillRect(dc, layout::design, kFace);
     const auto pressed = [&](Control control) { return view.pressed == control; };
     const auto hovered = [&](Control control) { return view.hovered == control; };
@@ -494,7 +499,7 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) 
                       pressed(Control::Close), hovered(Control::Close));
 
     drawMenuBar(dc, view);
-    drawCover(dc, app.cover());
+    drawCover(dc, app.cover(), placeholderCover);
 
     // Pixel typography: the track title is the dominant line, with a calmer
     // artist line and a slightly larger album line beneath it.
@@ -581,7 +586,8 @@ Canvas::~Canvas() {
     if (bitmap_) DeleteObject(bitmap_);
 }
 
-bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtlas& atlas) {
+bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtlas& atlas,
+                  Gdiplus::Bitmap* placeholderCover) {
     if (!dc_) {
         dc_ = CreateCompatibleDC(target);
         if (!dc_) return false;
@@ -610,7 +616,7 @@ bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtla
         RestoreDC(dc_, saved);
         return false;
     }
-    render(dc_, app, view, atlas);
+    render(dc_, app, view, atlas, placeholderCover);
     RestoreDC(dc_, saved);
     return true;
 }

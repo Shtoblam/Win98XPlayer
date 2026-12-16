@@ -6,6 +6,7 @@
 #include "ui/renderer.hpp"
 
 #include <shellapi.h>
+#include <memory>
 #include <utility>
 
 namespace xpplayer::ui {
@@ -47,6 +48,7 @@ private:
     void showMessage(const wchar_t* title, const wchar_t* message, UINT icon);
     void runCommand(int command);
     void changeTopmost(bool enabled);
+    void syncPlaylistZOrder();
     void closeMenu();
     void openMenu(int index, bool keyboard);
     void changeMenuRow(int direction);
@@ -96,6 +98,7 @@ private:
     int playlistBackWidth_ = 0;
     int playlistBackHeight_ = 0;
     IconAtlas icons_;
+    std::unique_ptr<Gdiplus::Bitmap> placeholderCover_;
     View view_;
     Canvas canvas_;
     // Double-buffered client surface: the whole client (face colour + viewport)
