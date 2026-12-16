@@ -1169,16 +1169,14 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_MOUSELEAVE:
-            // Do not clear a hover belonging to the detached playlist window.
+            // Preserve a hover currently owned by the playlist, but repaint
+            // this surface so no stale main-window hover remains visible.
             if (view_.hovered != Control::CloseQueue &&
                 view_.hovered != Control::QueueAdd &&
                 view_.hovered != Control::QueueSave &&
-                view_.hovered != Control::QueueClear) {
-                if (view_.hovered != Control::None) {
-                    view_.hovered = Control::None;
-                    redraw();
-                }
-            }
+                view_.hovered != Control::QueueClear)
+                view_.hovered = Control::None;
+            redraw();
             return 0;
         case WM_LBUTTONUP:
             if (drag_ != Control::None) {
@@ -1484,11 +1482,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             if (view_.hovered == Control::CloseQueue ||
                 view_.hovered == Control::QueueAdd ||
                 view_.hovered == Control::QueueSave ||
-                view_.hovered == Control::QueueClear) {
+                view_.hovered == Control::QueueClear)
                 view_.hovered = Control::None;
-                playlistDirty_ = true;
-                InvalidateRect(hwnd, nullptr, FALSE);
-            }
+            playlistDirty_ = true;
+            InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_LBUTTONUP: {
             if (pressed_ == Control::None) return 0;
