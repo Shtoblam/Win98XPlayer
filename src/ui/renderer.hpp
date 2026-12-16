@@ -48,8 +48,9 @@ public:
     bool draw(HDC target, const Application& app, const View& view, IconAtlas& atlas);
     bool present(HDC target, RECT client, RECT viewport) const;
 
-    // Draws the detached playlist window (369x479 design space) into `target`.
-    bool drawPlaylist(HDC target, const Application& app, const View& view, IconAtlas& atlas) const;
+    // Draws the detached playlist into `target` at fixed width and current client height.
+    bool drawPlaylist(HDC target, const Application& app, const View& view,
+                      IconAtlas& atlas, int clientHeight) const;
 
     // Blit the last rendered buffer straight into a back-buffer DC at the given
     // viewport. Used by the double-buffered WM_PAINT/WM_SIZE paint path.

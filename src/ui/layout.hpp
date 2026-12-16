@@ -57,25 +57,48 @@ inline constexpr int transportGroupLeft =
                           transportButtonWidth * 3 + 1) / 2;
 inline constexpr int transportButtonTop = 367;
 
-// Floating playlist window: compact by default, but independently resizable.
-// Keep the 3:2 design ratio so the bitmap remains predictable at every size.
+// Floating playlist window. Its width is fixed; only its height changes.
+// The list grows vertically while the footer remains pinned to the bottom.
 inline constexpr int playlistWidth = 369;
 inline constexpr int playlistHeight = 246;
-inline constexpr int playlistMinWidth = 320;
 inline constexpr int playlistMinHeight = 213;
-inline constexpr RECT playlistDesign{0, 0, playlistWidth, playlistHeight};
 inline constexpr RECT playlistCaption{0, 0, playlistWidth, 22};
-
-// Playlist window controls (coordinates are relative to the playlist design).
 inline constexpr RECT plClose{326, 3, 344, 19};
-inline constexpr RECT plListBorder{5, 31, 364, 196};
-inline constexpr RECT plListArea{7, 33, 362, 194};
 inline constexpr int plRowHeight = 30;
 inline constexpr int playlistRowHeight = plRowHeight;
-inline constexpr RECT plAdd{6, 207, 74, 237};
-inline constexpr RECT plSave{80, 207, 148, 237};
-inline constexpr RECT plClear{154, 207, 222, 237};
-inline constexpr RECT plStatus{230, 208, 360, 236};
+
+inline constexpr RECT playlistListBorder(int clientHeight) {
+    return {5, 31, 364, std::max(32, clientHeight - 50)};
+}
+inline constexpr RECT playlistListArea(int clientHeight) {
+    return {7, 33, 362, std::max(34, clientHeight - 52)};
+}
+inline constexpr RECT playlistActionButton(Control control, int clientHeight) {
+    const int top = clientHeight - 39;
+    const int bottom = clientHeight - 9;
+    switch (control) {
+        case Control::QueueAdd: return {6, top, 74, bottom};
+        case Control::QueueSave: return {80, top, 148, bottom};
+        case Control::QueueClear: return {154, top, 222, bottom};
+        default: return {};
+    }
+}
+inline constexpr RECT playlistStatusBounds(int clientHeight) {
+    return {230, clientHeight - 38, 360, clientHeight - 10};
+}
+inline constexpr int playlistVisibleRows(int clientHeight) {
+    const auto inner = playlistListArea(clientHeight);
+    const int firstRowTop = static_cast<int>(inner.top) + 2;
+    const int available = static_cast<int>(inner.bottom) - 2 - firstRowTop;
+    return std::max(1, available / plRowHeight);
+}
+inline constexpr RECT playlistRowBounds(int slot, int clientHeight) {
+    const auto inner = playlistListArea(clientHeight);
+    const int top = static_cast<int>(inner.top) + 2 + slot * plRowHeight;
+    return {inner.left + 2, top, inner.right - 2, top + plRowHeight};
+}
+static_assert(playlistVisibleRows(playlistHeight) == 5);
+static_assert(playlistVisibleRows(playlistMinHeight) == 4);
 
 inline constexpr std::array<RECT, static_cast<std::size_t>(Control::Count)> controls = {{
     {}, {5, 24, 45, 44}, {45, 24, 84, 44}, {84, 24, 130, 44},

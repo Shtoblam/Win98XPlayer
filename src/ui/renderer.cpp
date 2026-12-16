@@ -475,20 +475,19 @@ void drawButton(HDC dc, Control control, const wchar_t* label, int size, bool bo
              size, bold, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, L"Tahoma");
 }
 
-// Floating playlist window. Drawn in its own compact 369x246 design space;
-// the host window maps pointer coordinates through the matching viewport.
+// Floating playlist: fixed-width layout with a vertically expanding list.
 struct PlaylistButton {
     Control control;
     RECT rect;
     const wchar_t* label;
 };
 
-std::array<PlaylistButton, 4> playlistControls() {
+std::array<PlaylistButton, 4> playlistControls(int height) {
     return {{
         {Control::CloseQueue, layout::plClose, L""},
-        {Control::QueueAdd, layout::plAdd, L"Add"},
-        {Control::QueueSave, layout::plSave, L"Save"},
-        {Control::QueueClear, layout::plClear, L"Clear"}
+        {Control::QueueAdd, layout::playlistActionButton(Control::QueueAdd, height), L"Add"},
+        {Control::QueueSave, layout::playlistActionButton(Control::QueueSave, height), L"Save"},
+        {Control::QueueClear, layout::playlistActionButton(Control::QueueClear, height), L"Clear"}
     }};
 }
 
@@ -496,7 +495,6 @@ void drawPlaylistButton(HDC dc, RECT r, const wchar_t* label, bool pressed) {
     fillRect(dc, r, kFace);
     drawBevel(dc, r, pressed);
     if (*label == L'\0') {
-        // close glyph: crisp pixel X
         const int cx = (r.left + r.right) / 2 + (pressed ? 1 : 0);
         const int cy = (r.top + r.bottom) / 2 + (pressed ? 1 : 0);
         for (int i = -4; i < 4; ++i) {
@@ -509,32 +507,29 @@ void drawPlaylistButton(HDC dc, RECT r, const wchar_t* label, bool pressed) {
              10, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, L"Tahoma");
 }
 
-void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view) {
-    const RECT area = layout::playlistDesign;
+void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, int clientHeight) {
+    const int height = std::max(layout::playlistMinHeight, clientHeight);
+    const RECT area{0, 0, layout::playlistWidth, height};
     fillRect(dc, area, kFace);
-    drawRaised(dc, area);
 
-    // Title strip with the Win98 gradient and a single Close button.
     drawTitleBar(dc, layout::playlistCaption);
     drawText(dc, L"Playlist", {8, 1, 300, 21}, 11, true,
              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, L"Tahoma");
     drawPlaylistButton(dc, layout::plClose, L"", view.pressed == Control::CloseQueue);
 
-    // Sunken list well with rows.
-    const auto border = layout::plListBorder;
+    const auto border = layout::playlistListBorder(height);
     drawSunken(dc, border);
-    const auto inner = layout::plListArea;
+    const auto inner = layout::playlistListArea(height);
     fillInset(dc, inner, 1, kFace);
     if (list.empty()) {
         drawText(dc, L"The playlist is empty.", {inner.left, inner.top, inner.right, inner.bottom},
                  11, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kShadow, L"Tahoma");
     } else {
-        const int rowHeight = layout::plRowHeight;
-        for (int slot = 0; slot < layout::playlistRows; ++slot) {
+        const int rows = layout::playlistVisibleRows(height);
+        for (int slot = 0; slot < rows; ++slot) {
             const auto index = view.playlistScroll + static_cast<std::size_t>(slot);
             if (index >= list.size()) break;
-            const RECT row{inner.left + 2, inner.top + 2 + slot * rowHeight,
-                           inner.right - 2, inner.top + 2 + (slot + 1) * rowHeight};
+            const RECT row = layout::playlistRowBounds(slot, height);
             if (row.bottom > inner.bottom - 1) break;
             const auto& track = list.tracks()[index];
             const bool current = list.current() == index;
@@ -549,12 +544,10 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view) {
         }
     }
 
-    // Keep the track count in its own footer area; it must not sit underneath
-    // the three action buttons.
     drawText(dc, std::to_wstring(list.size()) + (list.size() == 1 ? L" track" : L" tracks"),
-             layout::plStatus, 10, false,
+             layout::playlistStatusBounds(height), 10, false,
              DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, L"Tahoma");
-    for (const auto& button : playlistControls()) {
+    for (const auto& button : playlistControls(height)) {
         if (button.control == Control::CloseQueue) continue;
         drawPlaylistButton(dc, button.rect, button.label, view.pressed == button.control);
     }
@@ -669,9 +662,15 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) 
         // Bottom toolbar: etched separator above the row.
         drawLine(dc, 0, 449, layout::width, 449, kShadow);
         drawLine(dc, 0, 450, layout::width, 450, kWhite);
-        constexpr std::array toolbar = {Control::OpenQueue, Control::AddTracks, Control::Artwork, Control::Info, Control::Repeat};
-        for (std::size_t i = 0; i < toolbar.size(); ++i)
-            drawToolbarIcon(dc, atlas, layout::bounds(toolbar[i]), static_cast<int>(i), pressed(toolbar[i]), true);
+        constexpr std::array toolbar = {
+            std::pair{Control::OpenQueue, IconAtlas::Tool::Playlist},
+            std::pair{Control::AddTracks, IconAtlas::Tool::AddTrack},
+            std::pair{Control::Artwork, IconAtlas::Tool::Artwork},
+            std::pair{Control::Info, IconAtlas::Tool::Info},
+            std::pair{Control::Repeat, IconAtlas::Tool::Repeat}
+        };
+        for (const auto& [control, icon] : toolbar)
+            drawToolbarIcon(dc, atlas, layout::bounds(control), icon, pressed(control), true);
         const auto r = layout::statusPanel;
         fillRect(dc, r, kFace);
         drawSunken(dc, r);
@@ -687,7 +686,7 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) 
         if (InflateRect(&focus, -2, -2) && !DrawFocusRect(dc, &focus))
             OutputDebugStringW(L"XP Mini Player: focus ring render failed.\n");
     }
-    drawRaised(dc, layout::design);
+    // Keep the client edge flat; a full-surface bevel created the unwanted inner white frame.
 }
 } // namespace
 
@@ -722,10 +721,11 @@ bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtla
 // cached design surface owned by the playlist window.
 // Draws the 369x479 playlist window design into the cached design DC owned by
 // the playlist window (369x479 bitmap is already selected).
-bool Canvas::drawPlaylist(HDC target, const Application& app, const View& view, IconAtlas& atlas) const {
+bool Canvas::drawPlaylist(HDC target, const Application& app, const View& view,
+                          IconAtlas& atlas, int clientHeight) const {
     (void)atlas;
     if (!target) return false;
-    drawPlaylistWindow(target, app.playlist(), view);
+    drawPlaylistWindow(target, app.playlist(), view, clientHeight);
     return true;
 }
 bool Canvas::blit(HDC target, RECT client, RECT viewport) const {

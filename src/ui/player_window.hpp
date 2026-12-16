@@ -68,9 +68,6 @@ private:
     Control controlAt(POINT design) const;
     POINT designPoint(LPARAM point) const;
     RECT clientRect() const;
-    bool playlistControlAt(POINT design, Control& control) const;
-    RECT playlistRowRect(int slot, RECT client) const;
-
     // Floating playlist window (detachable, magnetic docking).
     void createPlaylistWindow();
     void destroyPlaylistWindow();
@@ -78,7 +75,7 @@ private:
     void updatePlaylistPlacement();
     void syncDockedPlaylist();
     void invalidatePlaylist();
-    void drawPlaylistDesign(HDC reference);
+    int visiblePlaylistRows() const;
     void paintPlaylist(HWND window, HDC target, const RECT& update, bool full);
 
     Application& app_;
@@ -96,10 +93,6 @@ private:
     HGDIOBJ playlistBackOriginal_ = nullptr;
     int playlistBackWidth_ = 0;
     int playlistBackHeight_ = 0;
-    HDC playlistDesignDc_ = nullptr;
-    HBITMAP playlistDesignBitmap_ = nullptr;
-    HGDIOBJ playlistDesignOriginal_ = nullptr;
-
     IconAtlas icons_;
     View view_;
     Canvas canvas_;

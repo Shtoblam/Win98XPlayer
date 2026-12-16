@@ -236,7 +236,7 @@ void PlayerWindow::refresh() {
             current_ = index;
             listSize_ = size;
             selectedPath_ = track ? track->path : std::wstring{};
-            const auto rows = static_cast<std::size_t>(layout::playlistRows);
+            const auto rows = static_cast<std::size_t>(visiblePlaylistRows());
             view_.playlistScroll = std::min(view_.playlistScroll, size > rows ? size - rows : 0);
             if (index && *index < view_.playlistScroll) view_.playlistScroll = *index;
             if (index && *index >= view_.playlistScroll + rows) view_.playlistScroll = *index - rows + 1;
@@ -578,7 +578,7 @@ void PlayerWindow::syncDockedPlaylist() {
 }
 void PlayerWindow::scrollPlaylist(int direction) {
     const auto size = app_.playlist().size();
-    const auto rows = static_cast<std::size_t>(layout::playlistRows);
+    const auto rows = static_cast<std::size_t>(visiblePlaylistRows());
     const auto last = size > rows ? size - rows : 0;
     const auto old = view_.playlistScroll;
     if (direction > 0 && old < last) ++view_.playlistScroll;
@@ -818,36 +818,23 @@ void PlayerWindow::invalidatePlaylist() {
     }
 }
 
-// Renders the compact playlist design into its own cached design surface.
-void PlayerWindow::drawPlaylistDesign(HDC reference) {
-    if (!playlistDesignDc_) {
-        playlistDesignDc_ = CreateCompatibleDC(reference);
-        if (!playlistDesignDc_) return;
-        playlistDesignBitmap_ = CreateCompatibleBitmap(reference, layout::playlistWidth, layout::playlistHeight);
-        if (playlistDesignBitmap_) playlistDesignOriginal_ = SelectObject(playlistDesignDc_, playlistDesignBitmap_);
-        if (!playlistDesignOriginal_ || playlistDesignOriginal_ == HGDI_ERROR) {
-            if (playlistDesignBitmap_) DeleteObject(playlistDesignBitmap_);
-            DeleteDC(playlistDesignDc_);
-            playlistDesignDc_ = nullptr;
-            playlistDesignBitmap_ = nullptr;
-            playlistDesignOriginal_ = nullptr;
-            return;
-        }
+int PlayerWindow::visiblePlaylistRows() const {
+    RECT client{};
+    if (playlist_ && IsWindow(playlist_) && GetClientRect(playlist_, &client)) {
+        return layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top));
     }
-    if (playlistDesignBitmap_ && playlistDesignOriginal_) canvas_.drawPlaylist(playlistDesignDc_, app_, view_, icons_);
+    return layout::playlistVisibleRows(layout::playlistHeight);
 }
 
-// Paints the playlist window: fills the client and scales the compact design
-// through a size-matched back buffer.
+// Draw the playlist at its real client height. Its list expands while the
+// title and footer stay fixed, avoiding the old 3:2 letterbox scaling.
 void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bool full) {
     RECT client{};
-    GetClientRect(window, &client);
+    if (!GetClientRect(window, &client)) return;
     const int cw = std::max(1L, client.right - client.left);
     const int ch = std::max(1L, client.bottom - client.top);
-    if (playlistDirty_ || !playlistDesignDc_) {
-        drawPlaylistDesign(target);
-        playlistDirty_ = false;
-    }
+    const RECT all{0, 0, cw, ch};
+
     if (!playlistBackDc_ || playlistBackWidth_ != cw || playlistBackHeight_ != ch) {
         if (playlistBackDc_) {
             if (playlistBackOriginal_) SelectObject(playlistBackDc_, playlistBackOriginal_);
@@ -857,39 +844,45 @@ void PlayerWindow::paintPlaylist(HWND window, HDC target, const RECT& update, bo
         playlistBackDc_ = CreateCompatibleDC(target);
         playlistBackBitmap_ = playlistBackDc_ ? CreateCompatibleBitmap(target, cw, ch) : nullptr;
         playlistBackOriginal_ = playlistBackBitmap_ ? SelectObject(playlistBackDc_, playlistBackBitmap_) : nullptr;
-        playlistBackWidth_ = cw;
-        playlistBackHeight_ = ch;
+        if (!playlistBackDc_ || !playlistBackBitmap_ || !playlistBackOriginal_ ||
+            playlistBackOriginal_ == HGDI_ERROR) {
+            if (playlistBackDc_) DeleteDC(playlistBackDc_);
+            if (playlistBackBitmap_) DeleteObject(playlistBackBitmap_);
+            playlistBackDc_ = nullptr;
+            playlistBackBitmap_ = nullptr;
+            playlistBackOriginal_ = nullptr;
+            playlistBackWidth_ = playlistBackHeight_ = 0;
+        } else {
+            playlistBackWidth_ = cw;
+            playlistBackHeight_ = ch;
+            playlistDirty_ = true;
+        }
     }
+
     if (playlistBackDc_ && playlistBackBitmap_ && playlistBackOriginal_) {
-        const auto fill = CreateSolidBrush(RGB(192, 192, 192));
-        const RECT all{0, 0, cw, ch};
-        FillRect(playlistBackDc_, &all, fill);
-        DeleteObject(fill);
-        if (playlistDesignDc_) {
-            if (cw == layout::playlistWidth && ch == layout::playlistHeight) {
-                BitBlt(playlistBackDc_, 0, 0, cw, ch, playlistDesignDc_, 0, 0, SRCCOPY);
-            } else {
-                const auto vp = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight);
-                RECT vpArea = vp.area;
-                OffsetRect(&vpArea, -client.left, -client.top);
-                const int vw = vpArea.right - vpArea.left;
-                const int vh = vpArea.bottom - vpArea.top;
-                if (vw > 0 && vh > 0) {
-                    SetStretchBltMode(playlistBackDc_, COLORONCOLOR);
-                    StretchBlt(playlistBackDc_, vpArea.left, vpArea.top, vw, vh,
-                               playlistDesignDc_, 0, 0, layout::playlistWidth, layout::playlistHeight, SRCCOPY);
-                }
+        if (playlistDirty_) {
+            const auto brush = CreateSolidBrush(RGB(192, 192, 192));
+            if (brush) {
+                FillRect(playlistBackDc_, &all, brush);
+                DeleteObject(brush);
             }
+            playlistDirty_ = !canvas_.drawPlaylist(playlistBackDc_, app_, view_, icons_, ch);
         }
         const RECT from = full ? all : update;
         if (BitBlt(target, from.left, from.top, from.right - from.left, from.bottom - from.top,
-                   playlistBackDc_, from.left, from.top, SRCCOPY))
-            return;
+                   playlistBackDc_, from.left, from.top, SRCCOPY)) return;
+        app_.trace(L"Playlist back-buffer copy failed; using direct rendering.");
     }
+
     const auto brush = CreateSolidBrush(RGB(192, 192, 192));
-    FillRect(target, &update, brush);
-    DeleteObject(brush);
+    if (brush) {
+        FillRect(target, &all, brush);
+        DeleteObject(brush);
+    }
+    if (!canvas_.drawPlaylist(target, app_, view_, icons_, ch))
+        app_.trace(L"Playlist direct rendering failed.");
 }
+
 void PlayerWindow::updateDrag(POINT point) {
     if (drag_ == Control::Seek) seekPreview_ = sliderValue(point.x, layout::seekTrack);
     else if (drag_ == Control::Volume) app_.setVolume(sliderValue(point.x, layout::volumeTrack) / 10);
@@ -1267,9 +1260,9 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO: {
             auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
-            limits->ptMinTrackSize = {layout::playlistMinWidth, layout::playlistMinHeight};
-            // Leave ptMaxTrackSize untouched so Windows can use the monitor's
-            // normal work-area limit instead of locking the playlist size.
+            limits->ptMinTrackSize = {layout::playlistWidth, layout::playlistMinHeight};
+            // Lock horizontal tracking while leaving vertical growth unrestricted.
+            limits->ptMaxTrackSize.x = layout::playlistWidth;
             return 0;
         }
         case WM_ACTIVATE:
@@ -1289,11 +1282,17 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             // handler commits the edge, this just shows the magnetic feel.
             return 0;
         }
-        case WM_SIZE:
-            // Rebuild the size-dependent back buffer on the next paint.
+        case WM_SIZE: {
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto rows = static_cast<std::size_t>(
+                layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top)));
+            const auto size = app_.playlist().size();
+            view_.playlistScroll = std::min(view_.playlistScroll, size > rows ? size - rows : 0);
             playlistDirty_ = true;
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
+        }
         case WM_EXITSIZEMOVE:
             updatePlaylistPlacement();
             playlistDirty_ = true;
@@ -1304,40 +1303,40 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             if (!ScreenToClient(hwnd, &point)) return HTCLIENT;
             RECT client{};
             GetClientRect(hwnd, &client);
-            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight).point(point);
-            RECT r{};
-            GetClientRect(hwnd, &r);
+            const int height = static_cast<int>(client.bottom - client.top);
+
+            // Keep the close/footer controls clickable at the top and bottom edges.
+            if (layout::contains(layout::plClose, point) ||
+                layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point) ||
+                layout::contains(layout::playlistActionButton(Control::QueueSave, height), point) ||
+                layout::contains(layout::playlistActionButton(Control::QueueClear, height), point)) return HTCLIENT;
+
             const int grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd)), 96));
-            const bool left = point.x < grip;
-            const bool right = point.x >= r.right - grip;
-            const bool top = point.y < grip;
-            const bool bottom = point.y >= r.bottom - grip;
-            // Resize edges take priority over the caption, including the top corners.
-            if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-            if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-            if (left) return HTLEFT;
-            if (right) return HTRIGHT;
-            if (layout::contains(layout::plClose, design) || layout::contains(layout::plAdd, design) ||
-                layout::contains(layout::plSave, design) || layout::contains(layout::plClear, design)) return HTCLIENT;
-            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
+            if (point.y < grip) return HTTOP;
+            if (point.y >= client.bottom - grip) return HTBOTTOM;
+
+            // Side hit zones deliberately remain client area: width never resizes.
+            if (point.x < grip || point.x >= client.right - grip) return HTCLIENT;
+            if (layout::contains(layout::playlistCaption, point)) return HTCAPTION;
             return HTCLIENT;
         }
         case WM_LBUTTONDOWN: {
             RECT client{};
             GetClientRect(hwnd, &client);
-            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
-                                    .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             Control hit = Control::None;
-            if (layout::contains(layout::plClose, design)) hit = Control::CloseQueue;
-            else if (layout::contains(layout::plAdd, design)) hit = Control::QueueAdd;
-            else if (layout::contains(layout::plSave, design)) hit = Control::QueueSave;
-            else if (layout::contains(layout::plClear, design)) hit = Control::QueueClear;
-            for (int slot = 0; slot < layout::playlistRows; ++slot) {
-                const RECT row = {layout::plListArea.left + 2,
-                                  layout::plListArea.top + 2 + slot * layout::plRowHeight,
-                                  layout::plListArea.right - 2,
-                                  layout::plListArea.top + 2 + (slot + 1) * layout::plRowHeight};
-                if (layout::contains(row, design)) {
+            if (layout::contains(layout::plClose, point)) hit = Control::CloseQueue;
+            else if (layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point))
+                hit = Control::QueueAdd;
+            else if (layout::contains(layout::playlistActionButton(Control::QueueSave, height), point))
+                hit = Control::QueueSave;
+            else if (layout::contains(layout::playlistActionButton(Control::QueueClear, height), point))
+                hit = Control::QueueClear;
+
+            const int rows = layout::playlistVisibleRows(height);
+            for (int slot = 0; slot < rows; ++slot) {
+                if (layout::contains(layout::playlistRowBounds(slot, height), point)) {
                     const auto index = view_.playlistScroll + static_cast<std::size_t>(slot);
                     if (index < app_.playlist().size()) {
                         app_.select(index);
@@ -1359,13 +1358,16 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             if (pressed_ != Control::None) {
                 RECT client{};
                 GetClientRect(hwnd, &client);
-                const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
-                                        .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+                const int height = static_cast<int>(client.bottom - client.top);
+                const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 bool inside = false;
-                if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
-                else if (pressed_ == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
-                else if (pressed_ == Control::QueueSave) inside = layout::contains(layout::plSave, design);
-                else if (pressed_ == Control::QueueClear) inside = layout::contains(layout::plClear, design);
+                if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
+                else if (pressed_ == Control::QueueAdd)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point);
+                else if (pressed_ == Control::QueueSave)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueSave, height), point);
+                else if (pressed_ == Control::QueueClear)
+                    inside = layout::contains(layout::playlistActionButton(Control::QueueClear, height), point);
                 const auto shown = inside ? pressed_ : Control::None;
                 if (view_.pressed != shown) {
                     view_.pressed = shown;
@@ -1380,15 +1382,20 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             pressed_ = Control::None;
             view_.pressed = Control::None;
             if (GetCapture() == hwnd) ReleaseCapture();
+
             RECT client{};
             GetClientRect(hwnd, &client);
-            const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight)
-                                    .point({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             bool inside = false;
-            if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, design);
-            else if (hit == Control::QueueAdd) inside = layout::contains(layout::plAdd, design);
-            else if (hit == Control::QueueSave) inside = layout::contains(layout::plSave, design);
-            else if (hit == Control::QueueClear) inside = layout::contains(layout::plClear, design);
+            if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
+            else if (hit == Control::QueueAdd)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point);
+            else if (hit == Control::QueueSave)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueSave, height), point);
+            else if (hit == Control::QueueClear)
+                inside = layout::contains(layout::playlistActionButton(Control::QueueClear, height), point);
+
             if (inside) {
                 switch (hit) {
                     case Control::CloseQueue: showPlaylistWindow(false); break;
@@ -1413,7 +1420,10 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_MOUSEWHEEL: {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? -1 : 1;
             const auto size = app_.playlist().size();
-            const auto rows = static_cast<std::size_t>(layout::playlistRows);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const auto rows = static_cast<std::size_t>(
+                layout::playlistVisibleRows(static_cast<int>(client.bottom - client.top)));
             const auto last = size > rows ? size - rows : 0;
             if (delta > 0 && view_.playlistScroll < last) ++view_.playlistScroll;
             else if (delta < 0 && view_.playlistScroll > 0) --view_.playlistScroll;
@@ -1434,14 +1444,6 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             playlistBackBitmap_ = nullptr;
             playlistBackOriginal_ = nullptr;
             playlistBackWidth_ = playlistBackHeight_ = 0;
-            if (playlistDesignDc_) {
-                if (playlistDesignOriginal_) SelectObject(playlistDesignDc_, playlistDesignOriginal_);
-                DeleteDC(playlistDesignDc_);
-            }
-            if (playlistDesignBitmap_) DeleteObject(playlistDesignBitmap_);
-            playlistDesignDc_ = nullptr;
-            playlistDesignBitmap_ = nullptr;
-            playlistDesignOriginal_ = nullptr;
             return 0;
         default: break;
     }
