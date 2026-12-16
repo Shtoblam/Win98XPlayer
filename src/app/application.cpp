@@ -30,7 +30,7 @@ fs::path playerDirectory() {
 
 Application::Application()
     : directory_(playerDirectory()), sessionFile_(directory_ / L"last-session.m3u8"),
-      log_(directory_ / L"player.log"), media_(log_), library_(directory_ / L"Artwork") {
+      log_(directory_ / L"player.log"), media_(log_), visualizer_(log_), library_(directory_ / L"Artwork") {
     std::error_code error;
     fs::create_directories(directory_, error);
     if (error) log_.code(L"Create application directory", static_cast<unsigned long>(error.value()));

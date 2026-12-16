@@ -12,8 +12,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <stop_token>
+#include <system_error>
 #include <utility>
 
 namespace xpplayer {
