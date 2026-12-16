@@ -1,0 +1,50 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - 'build_windows.bat'
+      - '.github/workflows/windows-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DXPPLAYER_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel --config ${{ matrix.config }}
+
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error
+
+      - name: Package Release application
+        if: matrix.config == 'Release'
+        shell: pwsh
+        run: Compress-Archive -LiteralPath 'build/Release/XP Mini Player.exe' -DestinationPath 'XP-Mini-Player-Windows-x64.zip'
+
+      - name: Upload Release application
+        if: matrix.config == 'Release'
+        uses: actions/upload-artifact@v6
+        with:
+          name: XP-Mini-Player-Windows-x64
+          path: XP-Mini-Player-Windows-x64.zip
+          if-no-files-found: error

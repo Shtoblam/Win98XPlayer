@@ -1,0 +1,12 @@
+Windows verification
+
+- Windows 11 Pro x64, CMake 4.5.1, Ninja, LLVM-MinGW Clang 23.1.7.
+- Debug and Release: built the Win32 executable and passed all six CTest cases in each configuration.
+- Release: reran the shuffle case 100 times and built a clean tree with CMake fetching TagLib 2.3.2 and its submodule.
+- Ran both executables with generated WAV fixtures and isolated application data. Checked playback, seek, pause, stop,
+  Repeat Track, Shuffle with Repeat Playlist, broken-file recovery, missing-file handling, session and settings restore,
+  recursive folder import, embedded and sidecar artwork, M3U8 dialogs, progress, cancellation, and close during import.
+- Checked the Windows accessibility object, resize and maximize. The 369 × 479 empty window matched the original
+  on all 176751 RGB pixels at 96 DPI. A separate Windows test sent WM_DROPFILES to the player window.
+- Checked the GitHub Actions workflow with actionlint 1.7.12. GitHub-hosted and Visual Studio/clang-cl builds,
+  monitor-to-monitor DPI changes, and playback codecs other than WAV remain unverified.

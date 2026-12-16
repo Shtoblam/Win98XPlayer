@@ -1,0 +1,116 @@
+# ---------------------------------------------------------------------------
+# Build directories
+# ---------------------------------------------------------------------------
+out/
+build/
+build-*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CMakeScripts/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+_deps/
+*.cmake.stamp
+compile_commands.json
+install_manifest.txt
+
+# ---------------------------------------------------------------------------
+# Visual Studio / MSVC / IDE
+# ---------------------------------------------------------------------------
+.vs/
+launch.vs.json
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.vcproj
+*.vcproj.*
+*.sdf
+*.opensdf
+*.ipch
+*.pch
+*.pdb
+*.idb
+*.ilk
+*.exp
+*.lib
+*.a
+*.lo
+*.o
+*.obj
+*.res
+*.tlog
+*.lastbuildstate
+*.suo
+*.user
+*.userosscache
+*.userprefs
+*.ncb
+*.aps
+*.bsc
+*.depend
+*.layout
+*.stackdump
+*.autoexp
+*.gch
+*.pgd
+*.pgc
+*.iobj
+*.ipdb
+*.pdb
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+Win32/
+x64/
+ARM/
+ARM64/
+
+# ---------------------------------------------------------------------------
+# Compiled binaries
+# ---------------------------------------------------------------------------
+*.exe
+*.dll
+*.so
+*.so.*
+*.dylib
+*.ocx
+*.com
+*.pif
+*.out
+*.app
+*.dSYM/
+*.rsp
+
+# ---------------------------------------------------------------------------
+# Tooling caches / env files
+# ---------------------------------------------------------------------------
+.cache/
+.ccache/
+.ninja_deps
+.ninja_log
+.clangd/
+.ccls-cache/
+.idea/
+.vscode/
+.local/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+
+# ---------------------------------------------------------------------------
+# OS noise
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
