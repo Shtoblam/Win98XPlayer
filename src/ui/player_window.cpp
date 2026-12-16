@@ -35,6 +35,13 @@ int sliderValue(LONG x, RECT track) {
     return static_cast<int>(distance * 1000 / (track.right - track.left));
 }
 
+// Re-run non-client calculation after creation. Without SWP_FRAMECHANGED,
+// Windows can retain the original system frame until the window is resized.
+bool refreshCustomFrame(HWND window) {
+    return SetWindowPos(window, nullptr, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != FALSE;
+}
+
 std::int64_t seconds(double value) {
     return static_cast<std::int64_t>(std::clamp(value, 0.0, 1.0e12));
 }
@@ -1007,6 +1014,7 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
         case WM_CREATE:
             DragAcceptFiles(hwnd_, TRUE);
+            if (!refreshCustomFrame(hwnd_)) app_.report(L"COULD NOT APPLY PLAYER FRAME", GetLastError());
             if (!SetTimer(hwnd_, kUiTimer, 120, nullptr)) {
                 app_.report(L"COULD NOT START UI TIMER", GetLastError());
                 return -1;
@@ -1020,7 +1028,12 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 ReleaseDC(hwnd_, dc);
             }
             return 0;
-        case WM_NCCALCSIZE: case WM_NCPAINT: return 0;
+        case WM_NCCALCSIZE:
+            // Removing the native frame requires handling the TRUE form. Let
+            // DefWindowProc handle the RECT-only form.
+            if (wParam) return 0;
+            break;
+        case WM_NCPAINT: return 0;
         case WM_ACTIVATE:
             // Activation changes can make Windows draw a white non-client strip
             // around our borderless window; force a full repaint right after.
@@ -1243,7 +1256,14 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
 
 LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
-        case WM_NCCALCSIZE: case WM_NCPAINT: return 0;
+        case WM_CREATE:
+            if (!refreshCustomFrame(hwnd)) app_.report(L"COULD NOT APPLY PLAYLIST FRAME", GetLastError());
+            playlistDirty_ = true;
+            return 0;
+        case WM_NCCALCSIZE:
+            if (wParam) return 0;
+            break;
+        case WM_NCPAINT: return 0;
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO: {
             auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
