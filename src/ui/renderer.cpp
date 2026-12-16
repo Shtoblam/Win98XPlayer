@@ -211,67 +211,14 @@ void drawTitleBar(HDC dc, RECT rect) {
     DeleteDC(memdc);
 }
 
-// Caption buttons: only Minimize and Close.  A 16x16 icon texture from the
-// atlas replaces the built-in pixel-art glyph when present.
-void drawCaptionButton(HDC dc, IconAtlas& atlas, RECT rect, IconAtlas::Caption which, bool pressed) {
-    fillRect(dc, rect, kFace);
-    drawBevel(dc, rect, pressed);
-    const RECT cell{rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
-    if (atlas.draw(dc, which, cell, pressed)) return;
-    const int ox = pressed ? 1 : 0;
-    const int oy = pressed ? 1 : 0;
-    const int gx = rect.left + 3 + ox;
-    const int gy = rect.top + 3 + oy;
-    auto bar = [&](int x, int y, int w, int h) { fillRect(dc, {gx + x, gy + y, gx + x + w, gy + y + h}, kDark); };
-    if (which == IconAtlas::Caption::Minimize) {
-        // Minimise: 8x2 bar at the bottom-left of the glyph cell.
-        bar(0, 6, 8, 2);
-    } else {
-        // Close: 8x8 pixel X, 2px thick diagonals.
-        for (int i = 0; i < 4; ++i) {
-            bar(i, i, 2, 2);
-            bar(6 - i, i, 2, 2);
-        }
-    }
+void drawCaptionButton(HDC dc,IconAtlas& atlas,RECT rect,IconAtlas::Caption which,bool pressed){
+    fillRect(dc,rect,kFace);drawBevel(dc,rect,pressed);
+    atlas.draw(dc,which,{rect.left+1,rect.top+1,rect.right-1,rect.bottom-1},pressed);
 }
-// Equal-sized square transport buttons (34x30).  The icon is a 16x16 cell
-// centred on the button face; the atlas texture wins when one exists.
-void drawTransportButton(HDC dc, IconAtlas& atlas, RECT rect, IconAtlas::Tool tool, bool pressed) {
-    fillRect(dc, rect, kFace);
-    drawBevel(dc, rect, pressed);
-    const int cx = (rect.left + rect.right) / 2 + (pressed ? 1 : 0);
-    const int cy = (rect.top + rect.bottom) / 2 + (pressed ? 1 : 0);
-    const RECT icon{cx - 8, cy - 8, cx + 8, cy + 8};
-    if (atlas.draw(dc, tool, icon, pressed, true)) return;
-    auto bar = [&](int x, int y, int w, int h) { fillRect(dc, {x, y, x + w, y + h}, kActiveInk); };
-    // Symmetric right-pointing triangle centred on (x0, cy): 6px wide, 12px tall.
-    auto rightTriangle = [&](int x0) {
-        for (int i = 0; i < 6; ++i) bar(x0 + i, cy - 6 + i, 1, 12 - 2 * i);
-    };
-    // Symmetric left-pointing triangle centred on (x0, cy): 6px wide, 12px tall.
-    auto leftTriangle = [&](int x0) {
-        for (int i = 0; i < 6; ++i) bar(x0 + 5 - i, cy - 6 + i, 1, 12 - 2 * i);
-    };
-    switch (tool) {
-        case IconAtlas::Tool::Previous: // bar + two balanced left triangles
-            bar(cx - 9, cy - 6, 2, 12);
-            leftTriangle(cx - 7);
-            leftTriangle(cx + 1);
-            break;
-        case IconAtlas::Tool::Play: // single right triangle, 6x12, vertically centred
-            rightTriangle(cx - 3);
-            break;
-        case IconAtlas::Tool::Pause: // two 3px bars, 4px gap, centred
-            bar(cx - 5, cy - 6, 3, 12);
-            bar(cx + 2, cy - 6, 3, 12);
-            break;
-        case IconAtlas::Tool::Next: // two balanced right triangles + bar
-            rightTriangle(cx - 7);
-            rightTriangle(cx + 1);
-            bar(cx + 7, cy - 6, 2, 12);
-            break;
-        default: break;
-    }
+void drawTransportButton(HDC dc,IconAtlas& atlas,RECT rect,IconAtlas::Tool tool,bool pressed){
+    fillRect(dc,rect,kFace);drawBevel(dc,rect,pressed);
+    const int cx=(rect.left+rect.right)/2,cy=(rect.top+rect.bottom)/2;
+    atlas.draw(dc,tool,{cx-8,cy-8,cx+8,cy+8},pressed,true);
 }
 void drawSlider(HDC dc, RECT track, int value, bool volume, bool enabled) {
     // 2px sunken groove with a bright lower lip; the 4px channel is face colored.
@@ -297,120 +244,16 @@ void drawSlider(HDC dc, RECT track, int value, bool volume, bool enabled) {
     }
 }
 
-// Bottom toolbar glyphs: 16x16 pixel-art icons centred in the button face.
-// index: 0 playlist, 1 add track (+), 2 artwork, 3 info (lowercase i),
-// 4 repeat (circular loop).  External textures from the atlas replace them.
-void drawToolbarIcon(HDC dc, IconAtlas& atlas, RECT rect, int index, bool pressed, bool enabled) {
-    fillRect(dc, rect, kFace);
-    drawBevel(dc, rect, pressed);
-    const int ox = pressed ? 1 : 0;
-    const int oy = pressed ? 1 : 0;
-    const int cx = (rect.left + rect.right) / 2 + ox;
-    const int cy = (rect.top + rect.bottom) / 2 + oy;
-    const RECT cell{cx - 8, cy - 8, cx + 8, cy + 8};
-    static constexpr std::array<IconAtlas::Tool, 5> tools = {
-        IconAtlas::Tool::Playlist, IconAtlas::Tool::AddTrack, IconAtlas::Tool::Artwork,
-        IconAtlas::Tool::Info, IconAtlas::Tool::Repeat};
-    if (index >= 0 && index < static_cast<int>(tools.size()) && atlas.draw(dc, tools[static_cast<std::size_t>(index)], cell, pressed, enabled))
-        return;
-    const COLORREF ink = enabled ? kActiveInk : kDisabledInk;
-    const int x0 = cx - 8;
-    const int y0 = cy - 8;
-    auto P = [&](int x, int y, int w, int h) { fillRect(dc, {x0 + x, y0 + y, x0 + x + w, y0 + y + h}, ink); };
-    auto F = [&](int x, int y, int w, int h, COLORREF c) { fillRect(dc, {x0 + x, y0 + y, x0 + x + w, y0 + y + h}, c); };
-    switch (index) {
-        case 0: // playlist: bulleted list
-            for (int i = 0; i < 3; ++i) {
-                P(1, 2 + i * 5, 3, 3);
-                P(6, 3 + i * 5, 9, 1);
-                P(6, 4 + i * 5, 7, 1);
-            }
-            break;
-        case 1: // add track: crisp 12x12 plus
-            P(6, 2, 4, 12);
-            P(2, 6, 12, 4);
-            break;
-        case 2: { // artwork: framed picture with mountain and sun
-            const COLORREF outline = enabled ? kDark : kDisabledInk;
-            const COLORREF sky = enabled ? RGB(128, 176, 224) : kFace;
-            F(1, 2, 14, 12, outline);
-            F(2, 3, 12, 10, enabled ? kWhite : kFace);
-            F(2, 3, 12, 5, sky);
-            F(3, 5, 2, 2, enabled ? RGB(255, 204, 0) : kDisabledInk); // sun
-            // mountain silhouette
-            const COLORREF mountain = enabled ? RGB(48, 96, 48) : kDisabledInk;
-            for (int i = 0; i < 5; ++i) F(5 + i, 9 - i, 2 * (5 - i) + 1, i + 1, mountain);
-            for (int i = 0; i < 4; ++i) F(9 + i, 12 - i, 2 * (4 - i) + 1, i + 1, mountain);
-            break;
-        }
-        case 3: // info: crisp lowercase "i" inside a 1px outlined circle
-            // circle outline on a 16x16 grid (radius 7 around (8,8))
-            {
-                const int cx0 = 8, cy0 = 8;
-                for (int y = 0; y < 16; ++y) {
-                    for (int x = 0; x < 16; ++x) {
-                        const int d2 = (x - cx0) * (x - cx0) + (y - cy0) * (y - cy0);
-                        if (d2 <= 49 && d2 > 25) F(x, y, 1, 1, ink);
-                    }
-                }
-            }
-            P(7, 4, 2, 2);          // dot
-            P(7, 7, 2, 1);          // top serif
-            P(6, 8, 4, 1);
-            P(7, 9, 2, 4);          // stem
-            P(6, 12, 4, 1);         // base
-            break;
-        default: { // repeat: closed circular loop with two arrowheads
-            // ring: 1px circle, radius 7 centered on (8,8)
-            const int cx0 = 8, cy0 = 8;
-            for (int y = 0; y < 16; ++y) {
-                for (int x = 0; x < 16; ++x) {
-                    const int d2 = (x - cx0) * (x - cx0) + (y - cy0) * (y - cy0);
-                    if (d2 <= 49 && d2 > 25) P(x, y, 1, 1);
-                }
-            }
-            // arrowhead at the top (pointing right) and the bottom (pointing left)
-            F(10, 0, 4, 5, kFace);
-            P(10, 1, 3, 1);
-            P(11, 2, 2, 1);
-            P(12, 3, 1, 1);
-            F(2, 11, 4, 5, kFace);
-            P(3, 14, 3, 1);
-            P(3, 13, 2, 1);
-            P(3, 12, 1, 1);
-            break;
-        }
-    }
+void drawToolbarIcon(HDC dc,IconAtlas& atlas,RECT rect,IconAtlas::Tool tool,bool pressed,bool enabled){
+    fillRect(dc,rect,kFace);drawBevel(dc,rect,pressed);
+    const int cx=(rect.left+rect.right)/2,cy=(rect.top+rect.bottom)/2;
+    atlas.draw(dc,tool,{cx-8,cy-8,cx+8,cy+8},pressed,enabled);
 }
-
-// Speaker: 16x16 pixel-art glyph; `muted` draws the red cross.
-void drawSpeaker(HDC dc, IconAtlas& atlas, RECT rect, bool muted, bool pressed) {
-    fillRect(dc, rect, kFace);
-    drawBevel(dc, rect, pressed);
-    const int ox = pressed ? 1 : 0;
-    const int oy = pressed ? 1 : 0;
-    const int cx = (rect.left + rect.right) / 2 + ox;
-    const int cy = (rect.top + rect.bottom) / 2 + oy;
-    const RECT cell{cx - 8, cy - 8, cx + 8, cy + 8};
-    if (atlas.draw(dc, muted ? IconAtlas::Tool::Muted : IconAtlas::Tool::Speaker, cell, pressed, true)) return;
-    const int x0 = cx - 8;
-    const int y0 = cy - 8;
-    const COLORREF ink = muted ? kDisabledInk : kActiveInk;
-    auto P = [&](int x, int y, int w, int h) { fillRect(dc, {x0 + x, y0 + y, x0 + x + w, y0 + y + h}, ink); };
-    P(1, 6, 3, 4);
-    P(4, 4, 2, 8);
-    P(6, 3, 1, 10);
-    P(7, 2, 1, 12);
-    if (muted) {
-        const COLORREF red = RGB(192, 0, 0);
-        for (int i = 0; i < 4; ++i) {
-            fillRect(dc, {x0 + 10 + i, y0 + 6 + i, x0 + 12 + i, y0 + 8 + i}, red);
-            fillRect(dc, {x0 + 12 - i, y0 + 6 + i, x0 + 14 - i, y0 + 8 + i}, red);
-        }
-    } else {
-        P(10, 5, 1, 1); P(11, 6, 1, 1); P(11, 9, 1, 1); P(10, 10, 1, 1);
-        P(12, 4, 1, 1); P(13, 5, 1, 2); P(13, 9, 1, 2); P(12, 11, 1, 1);
-    }
+void drawSpeaker(HDC dc,IconAtlas& atlas,RECT rect,bool muted,bool pressed){
+    fillRect(dc,rect,kFace);drawBevel(dc,rect,pressed);
+    const int cx=(rect.left+rect.right)/2,cy=(rect.top+rect.bottom)/2;
+    atlas.draw(dc,muted?IconAtlas::Tool::Muted:IconAtlas::Tool::Speaker,
+               {cx-8,cy-8,cx+8,cy+8},pressed,true);
 }
 bool menuChecked(int command, const Application& app, const View& view) {
     const auto& prefs = app.preferences();
@@ -491,23 +334,19 @@ std::array<PlaylistButton, 4> playlistControls(int height) {
     }};
 }
 
-void drawPlaylistButton(HDC dc, RECT r, const wchar_t* label, bool pressed) {
+void drawPlaylistButton(HDC dc, IconAtlas& atlas, RECT r, const wchar_t* label, bool pressed) {
     fillRect(dc, r, kFace);
     drawBevel(dc, r, pressed);
     if (*label == L'\0') {
-        const int cx = (r.left + r.right) / 2 + (pressed ? 1 : 0);
-        const int cy = (r.top + r.bottom) / 2 + (pressed ? 1 : 0);
-        for (int i = -4; i < 4; ++i) {
-            fillRect(dc, {cx + i, cy + i, cx + i + 2, cy + i + 2}, kDark);
-            fillRect(dc, {cx + 2 - i, cy + i, cx + 4 - i, cy + i + 2}, kDark);
-        }
+        atlas.draw(dc, IconAtlas::Caption::Close,
+                   {r.left + 1, r.top + 1, r.right - 1, r.bottom - 1}, pressed);
         return;
     }
     drawText(dc, label, {r.left, r.top + (pressed ? 1 : 0), r.right, r.bottom + (pressed ? 1 : 0)},
              10, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, L"Tahoma");
 }
 
-void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, int clientHeight) {
+void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtlas& atlas, int clientHeight) {
     const int height = std::max(layout::playlistMinHeight, clientHeight);
     const RECT area{0, 0, layout::playlistWidth, height};
     fillRect(dc, area, kFace);
@@ -515,7 +354,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, int clie
     drawTitleBar(dc, layout::playlistCaption);
     drawText(dc, L"Playlist", {8, 1, 300, 21}, 11, true,
              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, L"Tahoma");
-    drawPlaylistButton(dc, layout::plClose, L"", view.pressed == Control::CloseQueue);
+    drawPlaylistButton(dc, atlas, layout::plClose, L"", view.pressed == Control::CloseQueue);
 
     const auto border = layout::playlistListBorder(height);
     drawSunken(dc, border);
@@ -549,7 +388,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, int clie
              DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, L"Tahoma");
     for (const auto& button : playlistControls(height)) {
         if (button.control == Control::CloseQueue) continue;
-        drawPlaylistButton(dc, button.rect, button.label, view.pressed == button.control);
+        drawPlaylistButton(dc, atlas, button.rect, button.label, view.pressed == button.control);
     }
 }
 void drawCover(HDC dc, Gdiplus::Bitmap* bitmap) {
@@ -723,9 +562,8 @@ bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtla
 // the playlist window (369x479 bitmap is already selected).
 bool Canvas::drawPlaylist(HDC target, const Application& app, const View& view,
                           IconAtlas& atlas, int clientHeight) const {
-    (void)atlas;
     if (!target) return false;
-    drawPlaylistWindow(target, app.playlist(), view, clientHeight);
+    drawPlaylistWindow(target, app.playlist(), view, atlas, clientHeight);
     return true;
 }
 bool Canvas::blit(HDC target, RECT client, RECT viewport) const {

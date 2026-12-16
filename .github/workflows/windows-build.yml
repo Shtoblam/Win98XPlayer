@@ -7,6 +7,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'assets/icons/**'
       - 'CMakeLists.txt'
       - 'build_windows.bat'
       - '.github/workflows/windows-build.yml'
@@ -39,7 +40,9 @@ jobs:
       - name: Package Release application
         if: matrix.config == 'Release'
         shell: pwsh
-        run: Compress-Archive -LiteralPath 'build/Release/XP Mini Player.exe' -DestinationPath 'XP-Mini-Player-Windows-x64.zip'
+        run: |
+          $package = @('build/Release/XP Mini Player.exe', 'assets/icons')
+          Compress-Archive -LiteralPath $package -DestinationPath 'XP-Mini-Player-Windows-x64.zip'
 
       - name: Upload Release application
         if: matrix.config == 'Release'

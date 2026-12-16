@@ -48,7 +48,7 @@ public:
     bool draw(HDC target, const Application& app, const View& view, IconAtlas& atlas);
     bool present(HDC target, RECT client, RECT viewport) const;
 
-    // Draws the detached playlist into `target` at fixed width and current client height.
+    // Draws the detached playlist into target at fixed width and current client height.
     bool drawPlaylist(HDC target, const Application& app, const View& view,
                       IconAtlas& atlas, int clientHeight) const;
 
