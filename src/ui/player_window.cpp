@@ -1285,20 +1285,21 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             RECT client{};
             GetClientRect(hwnd, &client);
             const auto design = layout::Viewport(client, layout::playlistWidth, layout::playlistHeight).point(point);
-            if (layout::contains(layout::plClose, design) || layout::contains(layout::plAdd, design) ||
-                layout::contains(layout::plSave, design) || layout::contains(layout::plClear, design)) return HTCLIENT;
-            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
-            if (layout::contains(layout::plListBorder, design)) return HTCLIENT;
-            const auto r = clientRect();
+            RECT r{};
+            GetClientRect(hwnd, &r);
             const int grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd)), 96));
             const bool left = point.x < grip;
             const bool right = point.x >= r.right - grip;
             const bool top = point.y < grip;
             const bool bottom = point.y >= r.bottom - grip;
+            // Resize edges take priority over the caption, including the top corners.
             if (top) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
             if (bottom) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
             if (left) return HTLEFT;
             if (right) return HTRIGHT;
+            if (layout::contains(layout::plClose, design) || layout::contains(layout::plAdd, design) ||
+                layout::contains(layout::plSave, design) || layout::contains(layout::plClear, design)) return HTCLIENT;
+            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
             return HTCLIENT;
         }
         case WM_LBUTTONDOWN: {
