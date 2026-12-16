@@ -649,7 +649,7 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas) 
              DT_SINGLELINE | DT_VCENTER | DT_RIGHT, kText, L"Tahoma");
     drawSlider(dc, layout::seekTrack, view.timeline.seek, false, app.duration() > 0);
 
-    // Transport: tight sunken well with three flush equal squares
+    // Transport: three equal buttons centred inside a recessed well.
     // [Previous] [Play / Pause] [Next]; the middle icon follows playback.
     {
         const RECT well = layout::transportWell;
