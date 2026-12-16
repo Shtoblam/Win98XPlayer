@@ -1068,7 +1068,7 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             if (control >= Control::Minimize && control <= Control::Close) return HTCLIENT;
             if (!IsZoomed(hwnd_)) {
                 RECT r{};
-            GetClientRect(hwnd, &r);
+                GetClientRect(hwnd_, &r);
                 const auto grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd_)), 96));
                 const bool left = point.x < grip;
                 const bool right = point.x >= r.right - grip;
