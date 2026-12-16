@@ -36,6 +36,8 @@ struct View {
     std::optional<ImportDisplay> import;
     // Button currently held down by the left mouse button (tactile press state).
     Control pressed = Control::None;
+    // Control currently under the pointer; shared by the main and playlist windows.
+    Control hovered = Control::None;
 };
 
 class Canvas {

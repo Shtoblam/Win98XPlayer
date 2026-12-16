@@ -67,6 +67,8 @@ private:
     void finishDrag(POINT point);
     Control controlAt(POINT design) const;
     POINT designPoint(LPARAM point) const;
+    POINT designPoint(POINT point) const;
+    RECT designPixels(RECT bounds) const;
     RECT clientRect() const;
     // Floating playlist window (detachable, magnetic docking).
     void createPlaylistWindow();

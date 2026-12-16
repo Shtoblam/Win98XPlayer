@@ -146,7 +146,7 @@ void PlayerWindow::redraw() {
 
 void PlayerWindow::invalidate(RECT bounds) {
     dirty_ = true;
-    const auto rect = viewport_.pixels(bounds);
+    const auto rect = designPixels(bounds);
     if (hwnd_ && !IsIconic(hwnd_) && !InvalidateRect(hwnd_, &rect, FALSE))
         app_.trace(L"Could not invalidate player controls.");
 }
@@ -490,6 +490,9 @@ void PlayerWindow::showPlaylistWindow(bool show) {
         playlistDirty_ = true;
     } else {
         playlistVisible_ = false;
+        if (view_.hovered == Control::CloseQueue || view_.hovered == Control::QueueAdd ||
+            view_.hovered == Control::QueueSave || view_.hovered == Control::QueueClear)
+            view_.hovered = Control::None;
         if (playlist_) ShowWindow(playlist_, SW_HIDE);
     }
     if (playlist_) {
@@ -915,7 +918,41 @@ void PlayerWindow::handleDrop(HDROP drop) {
 }
 
 POINT PlayerWindow::designPoint(LPARAM point) const {
-    return viewport_.point({GET_X_LPARAM(point), GET_Y_LPARAM(point)});
+    return designPoint(POINT{GET_X_LPARAM(point), GET_Y_LPARAM(point)});
+}
+
+POINT PlayerWindow::designPoint(POINT point) const {
+    point = viewport_.point(point);
+    constexpr int innerWidth = layout::width - 8;
+    const int innerHeight = MulDiv(layout::height, innerWidth, layout::width);
+    const int offsetY = (layout::height - innerHeight) / 2;
+    return {
+        MulDiv(point.x - 4, layout::width, innerWidth),
+        MulDiv(point.y - offsetY, layout::height, innerHeight)
+    };
+}
+
+RECT PlayerWindow::designPixels(RECT bounds) const {
+    const auto area = viewport_.area;
+    const int viewportWidth = static_cast<int>(area.right - area.left);
+    const int viewportHeight = static_cast<int>(area.bottom - area.top);
+    constexpr int innerWidth = layout::width - 8;
+    const int innerHeight = MulDiv(viewportHeight, innerWidth, layout::width);
+    const int offsetX = (viewportWidth - innerWidth) / 2;
+    const int offsetY = (viewportHeight - innerHeight) / 2;
+    const auto floorScale = [](LONG value, int extent, int designExtent) {
+        return static_cast<LONG>((static_cast<long long>(value) * extent) / designExtent);
+    };
+    const auto ceilScale = [](LONG value, int extent, int designExtent) {
+        const auto product = static_cast<long long>(value) * extent;
+        return static_cast<LONG>((product + designExtent - 1) / designExtent);
+    };
+    return {
+        area.left + offsetX + floorScale(bounds.left, innerWidth, layout::width),
+        area.top + offsetY + floorScale(bounds.top, innerHeight, layout::height),
+        area.left + offsetX + ceilScale(bounds.right, innerWidth, layout::width),
+        area.top + offsetY + ceilScale(bounds.bottom, innerHeight, layout::height)
+    };
 }
 
 std::wstring PlayerWindow::controlName(Control control) const {
@@ -936,7 +973,7 @@ std::wstring PlayerWindow::controlValue(Control control) const {
 }
 
 RECT PlayerWindow::controlScreenRect(Control control) const {
-    auto bounds = control == Control::None ? clientRect() : viewport_.pixels(layout::bounds(control));
+    auto bounds = control == Control::None ? clientRect() : designPixels(layout::bounds(control));
     SetLastError(ERROR_SUCCESS);
     if (!MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&bounds), 2) && GetLastError())
         app_.trace(L"Could not map a control to screen coordinates.");
@@ -945,7 +982,7 @@ RECT PlayerWindow::controlScreenRect(Control control) const {
 
 Control PlayerWindow::controlAtScreen(POINT point) const {
     if (!ScreenToClient(hwnd_, &point)) return Control::None;
-    return controlAt(viewport_.point(point));
+    return controlAt(designPoint(point));
 }
 
 long PlayerWindow::controlState(Control control) const {
@@ -1106,16 +1143,41 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             PlayerWindow::paint(paint.dc, paint.state.rcPaint, false);
             return 0;
         }
-        case WM_LBUTTONDOWN:
-            click(designPoint(lParam));
+        case WM_LBUTTONDOWN: {
+            const auto point = designPoint(lParam);
+            view_.hovered = controlAt(point);
+            redraw();
+            click(point);
             refresh();
             return 0;
-        case WM_MOUSEMOVE:
+        }
+        case WM_MOUSEMOVE: {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd_, 0};
+            TrackMouseEvent(&tracking);
+            const auto point = designPoint(lParam);
+            const auto hovered = controlAt(point);
+            if (view_.hovered != hovered) {
+                view_.hovered = hovered;
+                redraw();
+            }
             if (drag_ != Control::None && (wParam & MK_LBUTTON)) {
-                updateDrag(designPoint(lParam));
+                updateDrag(point);
                 refresh();
             } else if (pressed_ != Control::None) {
-                updatePress(designPoint(lParam), (wParam & MK_LBUTTON) != 0);
+                updatePress(point, (wParam & MK_LBUTTON) != 0);
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            // Do not clear a hover belonging to the detached playlist window.
+            if (view_.hovered != Control::CloseQueue &&
+                view_.hovered != Control::QueueAdd &&
+                view_.hovered != Control::QueueSave &&
+                view_.hovered != Control::QueueClear) {
+                if (view_.hovered != Control::None) {
+                    view_.hovered = Control::None;
+                    redraw();
+                }
             }
             return 0;
         case WM_LBUTTONUP:
@@ -1253,6 +1315,25 @@ LRESULT CALLBACK PlayerWindow::playlistWindowProc(HWND hwnd, UINT message, WPARA
 }
 
 LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    const auto playlistDesignPoint = [](POINT point, int height) {
+        constexpr int innerWidth = layout::playlistWidth - 8;
+        const int innerHeight = MulDiv(height, innerWidth, layout::playlistWidth);
+        const int offsetY = (height - innerHeight) / 2;
+        return POINT{
+            MulDiv(point.x - 4, layout::playlistWidth, innerWidth),
+            MulDiv(point.y - offsetY, height, innerHeight)
+        };
+    };
+    const auto playlistControlAt = [](POINT point, int height) {
+        if (layout::contains(layout::plClose, point)) return Control::CloseQueue;
+        if (layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point))
+            return Control::QueueAdd;
+        if (layout::contains(layout::playlistActionButton(Control::QueueSave, height), point))
+            return Control::QueueSave;
+        if (layout::contains(layout::playlistActionButton(Control::QueueClear, height), point))
+            return Control::QueueClear;
+        return Control::None;
+    };
     switch (message) {
         case WM_CREATE:
             if (!refreshCustomFrame(hwnd)) app_.report(L"COULD NOT APPLY PLAYLIST FRAME", GetLastError());
@@ -1318,11 +1399,12 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             GetClientRect(hwnd, &client);
             const int height = static_cast<int>(client.bottom - client.top);
 
+            const auto design = playlistDesignPoint(point, height);
             // Keep the close/footer controls clickable at the top and bottom edges.
-            if (layout::contains(layout::plClose, point) ||
-                layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point) ||
-                layout::contains(layout::playlistActionButton(Control::QueueSave, height), point) ||
-                layout::contains(layout::playlistActionButton(Control::QueueClear, height), point)) return HTCLIENT;
+            if (layout::contains(layout::plClose, design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueAdd, height), design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueSave, height), design) ||
+                layout::contains(layout::playlistActionButton(Control::QueueClear, height), design)) return HTCLIENT;
 
             const int grip = std::max(3, MulDiv(5, static_cast<int>(GetDpiForWindow(hwnd)), 96));
             if (point.y < grip) return HTTOP;
@@ -1330,22 +1412,21 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
 
             // Side hit zones deliberately remain client area: width never resizes.
             if (point.x < grip || point.x >= client.right - grip) return HTCLIENT;
-            if (layout::contains(layout::playlistCaption, point)) return HTCAPTION;
+            if (layout::contains(layout::playlistCaption, design)) return HTCAPTION;
             return HTCLIENT;
         }
         case WM_LBUTTONDOWN: {
             RECT client{};
             GetClientRect(hwnd, &client);
             const int height = static_cast<int>(client.bottom - client.top);
-            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            Control hit = Control::None;
-            if (layout::contains(layout::plClose, point)) hit = Control::CloseQueue;
-            else if (layout::contains(layout::playlistActionButton(Control::QueueAdd, height), point))
-                hit = Control::QueueAdd;
-            else if (layout::contains(layout::playlistActionButton(Control::QueueSave, height), point))
-                hit = Control::QueueSave;
-            else if (layout::contains(layout::playlistActionButton(Control::QueueClear, height), point))
-                hit = Control::QueueClear;
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            const Control hit = playlistControlAt(point, height);
+            if (view_.hovered != hit) {
+                view_.hovered = hit;
+                playlistDirty_ = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
 
             const int rows = layout::playlistVisibleRows(height);
             for (int slot = 0; slot < rows; ++slot) {
@@ -1367,12 +1448,21 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             }
             return 0;
         }
-        case WM_MOUSEMOVE:
+        case WM_MOUSEMOVE: {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&tracking);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            const int height = static_cast<int>(client.bottom - client.top);
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            const auto hovered = playlistControlAt(point, height);
+            if (view_.hovered != hovered) {
+                view_.hovered = hovered;
+                playlistDirty_ = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             if (pressed_ != Control::None) {
-                RECT client{};
-                GetClientRect(hwnd, &client);
-                const int height = static_cast<int>(client.bottom - client.top);
-                const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                 bool inside = false;
                 if (pressed_ == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
                 else if (pressed_ == Control::QueueAdd)
@@ -1389,6 +1479,17 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
                 }
             }
             return 0;
+        }
+        case WM_MOUSELEAVE:
+            if (view_.hovered == Control::CloseQueue ||
+                view_.hovered == Control::QueueAdd ||
+                view_.hovered == Control::QueueSave ||
+                view_.hovered == Control::QueueClear) {
+                view_.hovered = Control::None;
+                playlistDirty_ = true;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
         case WM_LBUTTONUP: {
             if (pressed_ == Control::None) return 0;
             const auto hit = pressed_;
@@ -1399,7 +1500,9 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             RECT client{};
             GetClientRect(hwnd, &client);
             const int height = static_cast<int>(client.bottom - client.top);
-            const POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            const POINT point = playlistDesignPoint(
+                POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}, height);
+            view_.hovered = playlistControlAt(point, height);
             bool inside = false;
             if (hit == Control::CloseQueue) inside = layout::contains(layout::plClose, point);
             else if (hit == Control::QueueAdd)

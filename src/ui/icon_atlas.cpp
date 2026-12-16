@@ -42,13 +42,17 @@ void drawCaptionGlyph(HDC dc, IconAtlas::Caption which, RECT area, bool pressed)
     if (pressed) OffsetRect(&area, 1, 1);
     const int width = static_cast<int>(area.right - area.left);
     const int height = static_cast<int>(area.bottom - area.top);
-    const int x = area.left + (width - 8) / 2;
-    const int y = area.top + (height - 8) / 2;
+    const int x = area.left + (width - 12) / 2;
+    const int y = area.top + (height - 12) / 2;
     auto bar = [&](int px, int py, int w, int h) { pixel(dc, x + px, y + py, w, h, kDark); };
-    if (which == IconAtlas::Caption::Minimize) bar(0, 6, 8, 2);
-    else for (int i = 0; i < 4; ++i) {
-        bar(i, i, 2, 2);
-        bar(6 - i, i, 2, 2);
+    if (which == IconAtlas::Caption::Minimize) {
+        bar(1, 9, 10, 2);
+        return;
+    }
+    // A complete, heavier 12x12 cross, sized for the actual caption buttons.
+    for (int i = 0; i < 6; ++i) {
+        bar(i * 2, i * 2, 2, 2);
+        bar(10 - i * 2, i * 2, 2, 2);
     }
 }
 void drawToolGlyph(HDC dc, IconAtlas::Tool which, RECT area, bool pressed, bool enabled) {
@@ -61,48 +65,73 @@ void drawToolGlyph(HDC dc, IconAtlas::Tool which, RECT area, bool pressed, bool 
     const COLORREF ink = enabled ? kActiveInk : kDisabledInk;
     auto P = [&](int x, int y, int w, int h) { pixel(dc, x0 + x, y0 + y, w, h, ink); };
     auto F = [&](int x, int y, int w, int h, COLORREF c) { pixel(dc, x0 + x, y0 + y, w, h, c); };
-    auto rightTriangle = [&](int x) { for (int i=0;i<6;++i) P(x+i,2+i,1,12-2*i); };
-    auto leftTriangle = [&](int x) { for (int i=0;i<6;++i) P(x+5-i,2+i,1,12-2*i); };
+    auto leftTriangle = [&](int x) {
+        for (int row = 0; row < 12; ++row) {
+            const int span = row < 6 ? row + 1 : 12 - row;
+            P(x, row + 2, span, 1);
+        }
+    };
+    auto rightTriangle = [&](int x) {
+        for (int row = 0; row < 12; ++row) {
+            const int span = row < 6 ? row + 1 : 12 - row;
+            P(x + 6 - span, row + 2, span, 1);
+        }
+    };
     switch (which) {
         case IconAtlas::Tool::Previous:
-            P(-1,2,2,12); leftTriangle(1); leftTriangle(9); break;
-        case IconAtlas::Tool::Play: rightTriangle(5); break;
-        case IconAtlas::Tool::Pause: P(3,2,3,12); P(10,2,3,12); break;
-        case IconAtlas::Tool::Next: rightTriangle(1); rightTriangle(9); P(15,2,2,12); break;
+            P(1, 2, 2, 12); leftTriangle(3); leftTriangle(9); break;
+        case IconAtlas::Tool::Play:
+            rightTriangle(3); break;
+        case IconAtlas::Tool::Pause:
+            P(3, 2, 4, 12); P(9, 2, 4, 12); break;
+        case IconAtlas::Tool::Next:
+            rightTriangle(1); rightTriangle(7); P(14, 2, 2, 12); break;
         case IconAtlas::Tool::Playlist:
-            for(int i=0;i<3;++i){P(1,2+i*5,3,3);P(6,3+i*5,9,1);P(6,4+i*5,7,1);} break;
-        case IconAtlas::Tool::AddTrack: P(6,2,4,12); P(2,6,12,4); break;
+            for (int row = 0; row < 3; ++row) {
+                const int y = 2 + row * 5;
+                P(1, y, 3, 3); P(6, y + 1, 9, 2);
+            }
+            break;
+        case IconAtlas::Tool::AddTrack:
+            P(6, 1, 4, 14); P(1, 6, 14, 4); break;
         case IconAtlas::Tool::Artwork: {
-            const COLORREF outline=enabled?kDark:kDisabledInk;
-            const COLORREF sky=enabled?RGB(128,176,224):kFace;
-            F(1,2,14,12,outline); F(2,3,12,10,enabled?kWhite:kFace);
-            F(2,3,12,5,sky); F(3,5,2,2,enabled?RGB(255,204,0):kDisabledInk);
-            const COLORREF mountain=enabled?RGB(48,96,48):kDisabledInk;
-            for(int i=0;i<5;++i)F(5+i,9-i,2*(5-i)+1,i+1,mountain);
-            for(int i=0;i<4;++i)F(9+i,12-i,2*(4-i)+1,i+1,mountain);
+            const COLORREF outline = enabled ? kDark : kDisabledInk;
+            const COLORREF sky = enabled ? RGB(128, 176, 224) : kFace;
+            F(1, 2, 14, 12, outline);
+            F(2, 3, 12, 10, enabled ? kWhite : kFace);
+            F(2, 3, 12, 5, sky);
+            F(3, 5, 3, 3, enabled ? RGB(255, 204, 0) : kDisabledInk);
+            const COLORREF mountain = enabled ? RGB(32, 96, 48) : kDisabledInk;
+            F(5, 9, 4, 2, mountain); F(7, 7, 3, 4, mountain);
+            F(10, 10, 4, 2, mountain); F(12, 8, 2, 4, mountain);
             break;
         }
         case IconAtlas::Tool::Info:
-            for(int y=0;y<16;++y)for(int x=0;x<16;++x){
-                const int dx=x-8,dy=y-8,d2=dx*dx+dy*dy;
-                if(d2<=49&&d2>25)F(x,y,1,1,ink);
+            for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+                const int dx = x - 8, dy = y - 8, d2 = dx * dx + dy * dy;
+                if (d2 <= 49 && d2 > 25) F(x, y, 1, 1, ink);
             }
-            P(7,4,2,2);P(7,7,2,1);P(6,8,4,1);P(7,9,2,4);P(6,12,4,1);break;
+            P(7, 3, 2, 2); P(7, 6, 2, 7); P(6, 12, 4, 1);
+            break;
         case IconAtlas::Tool::Repeat:
-            for(int y=0;y<16;++y)for(int x=0;x<16;++x){
-                const int dx=x-8,dy=y-8,d2=dx*dx+dy*dy;
-                if(d2<=49&&d2>25)P(x,y,1,1);
-            }
-            F(10,0,4,5,kFace);P(10,1,3,1);P(11,2,2,1);P(12,3,1,1);
-            F(2,11,4,5,kFace);P(3,14,3,1);P(3,13,2,1);P(3,12,1,1);break;
+            // Two opposing arrows form a clear loop rather than a thin circle.
+            P(4, 2, 8, 2); P(12, 4, 2, 4); P(4, 8, 9, 2);
+            P(2, 8, 2, 4); P(2, 2, 3, 2); P(0, 4, 4, 4);
+            P(10, 0, 4, 4); P(11, 1, 2, 2);
+            P(2, 11, 4, 4); P(3, 12, 2, 2);
+            break;
         case IconAtlas::Tool::Speaker:
-            P(1,6,3,4);P(4,4,2,8);P(6,3,1,10);P(7,2,1,12);
-            P(10,5,1,1);P(11,6,1,1);P(11,9,1,1);P(10,10,1,1);
-            P(12,4,1,1);P(13,5,1,2);P(13,9,1,2);P(12,11,1,1);break;
+            P(1, 6, 3, 4); P(4, 4, 3, 8); P(7, 2, 2, 12);
+            P(10, 5, 1, 1); P(11, 6, 1, 1); P(11, 9, 1, 1); P(10, 10, 1, 1);
+            P(12, 3, 1, 1); P(13, 4, 1, 2); P(13, 9, 1, 2); P(12, 11, 1, 1);
+            break;
         case IconAtlas::Tool::Muted: {
-            P(1,6,3,4);P(4,4,2,8);P(6,3,1,10);P(7,2,1,12);
-            const COLORREF red=RGB(192,0,0);
-            for(int i=0;i<4;++i){F(10+i,6+i,2,2,red);F(12-i,6+i,2,2,red);}
+            P(1, 6, 3, 4); P(4, 4, 3, 8); P(7, 2, 2, 12);
+            const COLORREF red = RGB(192, 0, 0);
+            for (int i = 0; i < 5; ++i) {
+                F(10 + i, 5 + i, 2, 2, red);
+                F(14 - i, 5 + i, 2, 2, red);
+            }
             break;
         }
     }
