@@ -1111,7 +1111,7 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         case WM_NCHITTEST: {
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (!ScreenToClient(hwnd_, &point)) return HTCLIENT;
-            const auto design = viewport_.point(point);
+            const auto design = designPoint(point);
             const auto control = controlAt(design);
             if (control >= Control::Minimize && control <= Control::Close) return HTCLIENT;
             if (!IsZoomed(hwnd_)) {
