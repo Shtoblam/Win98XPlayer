@@ -40,7 +40,7 @@ public:
         ComPtr<IUnknown> unknown;
         result_ = operation ? operation->GetActivateResult(&activation, unknown.GetAddressOf()) : E_POINTER;
         if (SUCCEEDED(result_)) result_ = activation;
-        if (SUCCEEDED(result_)) result_ = unknown.As(client_.GetAddressOf());
+        if (SUCCEEDED(result_)) result_ = unknown.As(&client_);
         SetEvent(completed_);
         return S_OK;
     }
