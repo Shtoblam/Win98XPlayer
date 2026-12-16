@@ -59,6 +59,7 @@ if(WIN32)
         src/main.cpp
         src/app/application.cpp
         src/audio/media_player.cpp
+        src/audio/audio_visualizer.cpp
         src/platform/diagnostics.cpp
         src/ui/accessibility.cpp
         src/ui/file_dialogs.cpp
@@ -73,7 +74,7 @@ if(WIN32)
     target_compile_definitions(xp-mini-player PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_link_libraries(xp-mini-player PRIVATE
-        xpplayer_library gdiplus gdi32 user32 dwmapi mf mfplat mfuuid oleaut32 oleacc shell32 shlwapi uuid msimg32
+        xpplayer_library gdiplus gdi32 user32 dwmapi mmdevapi mf mfplat mfuuid oleaut32 oleacc shell32 shlwapi uuid msimg32
     )
     if(MSVC)
         target_link_options(xp-mini-player PRIVATE /MANIFEST:NO)

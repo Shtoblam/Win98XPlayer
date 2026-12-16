@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/media_player.hpp"
+#include "audio/audio_visualizer.hpp"
 #include "library/artwork.hpp"
 #include "library/library_import.hpp"
 
@@ -53,6 +54,9 @@ public:
     [[nodiscard]] double duration() const;
     [[nodiscard]] bool playbackActive() const noexcept { return media_.wantsPlayback(); }
     [[nodiscard]] bool playbackPaused() const noexcept { return media_.phase() == PlaybackPhase::Paused; }
+    [[nodiscard]] std::array<float, AudioVisualizer::bandCount> visualizerLevels() const noexcept {
+        return visualizer_.levels();
+    }
     [[nodiscard]] std::optional<ImportProgress> importProgress() const;
     [[nodiscard]] std::size_t revision() const noexcept { return revision_; }
 
@@ -70,6 +74,7 @@ private:
     const std::filesystem::path sessionFile_;
     Diagnostics log_;
     MediaPlayer media_;
+    AudioVisualizer visualizer_;
     LibraryImport library_;
     ArtworkLoader artwork_;
     Playlist playlist_;
