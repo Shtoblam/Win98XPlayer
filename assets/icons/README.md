@@ -1,36 +1,40 @@
-# Icon overrides
+# Editable icon artwork
 
-The player includes built-in pixel-art icons. Optional external image files can
-replace individual icons without recompiling the application.
+Every player icon is a separate **16 x 16 transparent PNG** in this folder.
+The application no longer contains vector or pixel-art fallback drawings:
+these PNGs are the source of truth for all visible icons.
 
-Use transparent 16x16 PNG files (recommended) or BMP files with these names:
+Open a PNG in Paint.NET, GIMP, Aseprite, Krita, or another pixel editor, draw
+on its 16 x 16 canvas, save it, and restart the player. Keep the transparent
+background. BMP is also accepted, but cannot preserve transparency.
 
-| File name | UI element |
+| File | Used for |
 | --- | --- |
-| caption_minimize | Player minimize button |
-| caption_close | Player and playlist close buttons |
-| transport_previous | Previous track |
-| transport_play | Play |
-| transport_pause | Pause |
-| transport_next | Next track |
-| toolbar_playlist | Show playlist |
-| toolbar_add_track | Add tracks |
-| toolbar_artwork | Change album artwork |
-| toolbar_info | Track information |
-| toolbar_repeat | Repeat |
-| toolbar_speaker | Volume |
-| toolbar_speaker_muted | Muted volume |
+| `caption_minimize.png` | Minimize player |
+| `caption_close.png` | Close player and playlist |
+| `transport_previous.png` | Previous track |
+| `transport_play.png` | Play |
+| `transport_pause.png` | Pause |
+| `transport_next.png` | Next track |
+| `toolbar_playlist.png` | Show playlist |
+| `toolbar_add_track.png` | Add tracks |
+| `toolbar_artwork.png` | Change artwork |
+| `toolbar_info.png` | Track information |
+| `toolbar_repeat.png` | Repeat playlist |
+| `toolbar_speaker.png` | Sound on |
+| `toolbar_speaker_muted.png` | Muted |
+| `menu_check.png` | Checked menu item / selected toolbar marker |
 
-Images are normalised to a 16x16 surface using nearest-neighbour sampling.
-Transparent PNG is preferred; BMP is supported but cannot preserve transparency.
-Larger source images are accepted, but pixel-art assets should be authored on a
-16x16 grid for predictable results.
+The previous and next images are separate mirrored assets. Edit either one
+without recompiling. Keep both at 16 x 16 for matching visual weight.
 
-Lookup order (first valid image wins):
+Lookup order (first existing valid image wins):
 
-1. %APPDATA%\XP Mini Player\icons\
-2. assets\icons\ beside XP Mini Player.exe
-3. assets\icons\ in the current working directory
+1. `%APPDATA%\\XP Mini Player\\icons\\`
+2. `assets\\icons\\` beside `XP Mini Player.exe`
+3. `assets\\icons\\` in the current working directory
 
-Decoded images are cached until the application restarts. Missing, unreadable,
-or unsupported files fall back to the built-in icon, so partial icon packs are safe.
+For quick customisation, copy the folder beside the EXE and overwrite PNGs.
+No source-code edits or rebuild are needed. Images are cached until the player
+restarts. If an icon is missing, its button is left blank rather than drawing a
+second, hard-coded icon.
