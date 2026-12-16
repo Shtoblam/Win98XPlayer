@@ -77,7 +77,7 @@ constexpr COLORREF kDisabledInk = RGB(128, 128, 128);
 constexpr COLORREF kInsetFace = RGB(176, 176, 176);
 constexpr COLORREF kHoverFace = RGB(176, 176, 176);
 constexpr COLORREF kSelectedFace = RGB(160, 160, 160);
-constexpr wchar_t kPixelFont[] = L"Fixedsys";
+constexpr wchar_t kUiFont[] = L"Tahoma";
 
 using GdiObject = std::unique_ptr<std::remove_pointer_t<HGDIOBJ>, decltype(&DeleteObject)>;
 
@@ -105,11 +105,6 @@ void fillRect(HDC dc, RECT rect, COLORREF color) {
     if (SetDCBrushColor(dc, color) == CLR_INVALID ||
         !FillRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH))))
         OutputDebugStringW(L"XP Mini Player: GDI fill failed.\n");
-}
-
-void drawCheckGlyph(HDC dc, int x, int y, COLORREF color) {
-    drawLine(dc, x, y + 2, x + 2, y + 4, color);
-    drawLine(dc, x + 2, y + 4, x + 7, y - 1, color);
 }
 
 void fillInset(HDC dc, RECT rect, int inset, COLORREF color) {
@@ -164,11 +159,11 @@ void drawRaised(HDC dc, RECT r) {
 
 void drawText(HDC dc, const std::wstring& value, RECT rect, int height,
               bool bold = false, UINT format = DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-              COLORREF color = kText, const wchar_t* face = kPixelFont, bool underline = false) {
+              COLORREF color = kText, const wchar_t* face = kUiFont, bool underline = false) {
     if (value.empty()) return;
     const GdiObject font(CreateFontW(height, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL,
         underline ? TRUE : FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        NONANTIALIASED_QUALITY, FIXED_PITCH | FF_MODERN, face), DeleteObject);
+        NONANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face), DeleteObject);
     const SelectedObject selected(dc, font.get());
     if (!SetBkMode(dc, TRANSPARENT) || SetTextColor(dc, color) == CLR_INVALID ||
         !DrawTextW(dc, value.c_str(), static_cast<int>(value.size()), &rect, format | DT_NOPREFIX))
@@ -264,8 +259,9 @@ void drawToolbarIcon(HDC dc, IconAtlas& atlas, RECT rect, IconAtlas::Tool tool,
     drawBevel(dc, rect, pressed || active);
     const int cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
     atlas.draw(dc, tool, {cx - 8, cy - 8, cx + 8, cy + 8}, pressed, enabled);
-    if (active) drawCheckGlyph(dc, static_cast<int>(rect.right) - 7,
-                               static_cast<int>(rect.bottom) - 4, kText);
+    if (active)
+        atlas.draw(dc, IconAtlas::Mark::Check,
+                   {rect.right - 12, rect.bottom - 11, rect.right - 3, rect.bottom - 2});
 }
 void drawSpeaker(HDC dc, IconAtlas& atlas, RECT rect, bool muted, bool pressed, bool hovered) {
     fillRect(dc, rect, hovered ? kHoverFace : kFace);
@@ -287,10 +283,10 @@ bool menuChecked(int command, const Application& app, const View& view) {
     }
 }
 
-void drawMenuBar(HDC dc, const View& view) {
+void drawMenuBar(HDC dc, const View& view, IconAtlas& atlas) {
     // The menu strip is a raised block of its own rather than a flat row
     // separated from the player by a single etched line.
-    const RECT panel{3, 22, layout::width - 3, 46};
+    const RECT panel{0, 22, layout::width, 46};
     fillRect(dc, panel, kFace);
     drawRaised(dc, panel);
 
@@ -306,14 +302,13 @@ void drawMenuBar(HDC dc, const View& view) {
         }
         const RECT label{r.left + 2, r.top + 1, r.right - (selected ? 9 : 2), r.bottom - 1};
         drawText(dc, menuNames[static_cast<std::size_t>(i)], label,
-                 11, false, DT_SINGLELINE | DT_VCENTER | DT_CENTER, kText, kPixelFont);
+                 10, false, DT_SINGLELINE | DT_VCENTER | DT_CENTER, kText, kUiFont);
         if (selected)
-            drawCheckGlyph(dc, static_cast<int>(r.right) - 9,
-                           (static_cast<int>(r.top) + static_cast<int>(r.bottom)) / 2 - 1, kText);
+            atlas.draw(dc, IconAtlas::Mark::Check, {r.right - 10, r.top + 6, r.right - 2, r.top + 14});
     }
 }
 
-void drawPopup(HDC dc, const Application& app, const View& view) {
+void drawPopup(HDC dc, const Application& app, const View& view, IconAtlas& atlas) {
     const auto popup = layout::popup(view.openMenu);
     fillRect(dc, {popup.left + 2, popup.top + 2, popup.right + 3, popup.bottom + 3}, kShadow);
     fillRect(dc, popup, kFace);
@@ -328,13 +323,16 @@ void drawPopup(HDC dc, const Application& app, const View& view) {
             continue;
         }
         const bool active = view.activeMenuRow == static_cast<int>(i);
-        if (active) fillRect(dc, row, kNavy);
-        const auto color = active ? kWhite : kText;
+        if (active) {
+            fillRect(dc, row, kHoverFace);
+            drawBevel(dc, row, true);
+        }
+        const auto color = kText;
         if (menuChecked(item.command, app, view))
-            drawCheckGlyph(dc, static_cast<int>(popup.left) + 8,
-                           (static_cast<int>(row.top) + static_cast<int>(row.bottom)) / 2 - 1, color);
+            atlas.draw(dc, IconAtlas::Mark::Check,
+                       {popup.left + 5, row.top + 6, popup.left + 17, row.bottom - 6});
         drawText(dc, item.text, {popup.left + 22, row.top, popup.right - 5, row.bottom}, 11,
-                 false, DT_SINGLELINE | DT_VCENTER | DT_LEFT, color, kPixelFont);
+                 false, DT_SINGLELINE | DT_VCENTER | DT_LEFT, color, kUiFont);
     }
 }
 
@@ -344,7 +342,7 @@ void drawButton(HDC dc, Control control, const wchar_t* label, int size, bool bo
     fillRect(dc, r, hovered ? kHoverFace : kFace);
     drawBevel(dc, r, pressed);
     drawText(dc, label, {r.left, r.top + (pressed ? 1 : 0), r.right, r.bottom + (pressed ? 1 : 0)},
-             size, bold, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, kPixelFont);
+             size, bold, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, kUiFont);
 }
 
 // Floating playlist: fixed-width layout with a vertically expanding list.
@@ -373,7 +371,7 @@ void drawPlaylistButton(HDC dc, IconAtlas& atlas, RECT r, const wchar_t* label,
         return;
     }
     drawText(dc, label, {r.left, r.top + (pressed ? 1 : 0), r.right, r.bottom + (pressed ? 1 : 0)},
-             10, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, kPixelFont);
+             10, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kText, kUiFont);
 }
 
 void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtlas& atlas, int clientHeight) {
@@ -383,7 +381,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtla
 
     drawTitleBar(dc, layout::playlistCaption);
     drawText(dc, L"Playlist", {8, 1, 300, 21}, 11, true,
-             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, kUiFont);
     drawPlaylistButton(dc, atlas, layout::plClose, L"", view.pressed == Control::CloseQueue,
                        view.hovered == Control::CloseQueue);
 
@@ -393,7 +391,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtla
     fillInset(dc, inner, 1, kFace);
     if (list.empty()) {
         drawText(dc, L"The playlist is empty.", {inner.left, inner.top, inner.right, inner.bottom},
-                 11, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kShadow, kPixelFont);
+                 11, false, DT_SINGLELINE | DT_CENTER | DT_VCENTER, kShadow, kUiFont);
     } else {
         const int rows = layout::playlistVisibleRows(height);
         for (int slot = 0; slot < rows; ++slot) {
@@ -410,13 +408,13 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtla
             if (track.durationSeconds > 0) text += L"  [" + formatTime(track.durationSeconds) + L"]";
             drawText(dc, text, {row.left + 6, row.top, row.right - 5, row.bottom}, 11, current,
                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX,
-                     current ? kWhite : kText, kPixelFont);
+                     current ? kWhite : kText, kUiFont);
         }
     }
 
     drawText(dc, std::to_wstring(list.size()) + (list.size() == 1 ? L" track" : L" tracks"),
              layout::playlistStatusBounds(height), 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
     for (const auto& button : playlistControls(height)) {
         if (button.control == Control::CloseQueue) continue;
         drawPlaylistButton(dc, atlas, button.rect, button.label, view.pressed == button.control,
@@ -462,11 +460,33 @@ void drawCover(HDC dc, Gdiplus::Bitmap* bitmap, Gdiplus::Bitmap* placeholder) {
     fillRect(dc, {196, 180, 211, 194}, RGB(0, 0, 128));
 }
 
+void drawVisualizer(HDC dc, const std::array<std::uint8_t, 16>& levels) {
+    drawSunken(dc, layout::visualizerFrame);
+    fillRect(dc, layout::visualizerArea, RGB(16, 24, 24));
+    constexpr int barWidth = 7, barGap = 2, totalWidth = 16 * barWidth + 15 * barGap;
+    const int left = layout::visualizerArea.left +
+        (static_cast<int>(layout::visualizerArea.right - layout::visualizerArea.left) - totalWidth) / 2;
+    const int bottom = static_cast<int>(layout::visualizerArea.bottom) - 3;
+    constexpr int maxHeight = 28;
+    for (int i = 0; i < 16; ++i) {
+        const double position = static_cast<double>(i) / 15.0;
+        const int red = position < 0.5 ? static_cast<int>(510.0 * position) : 255;
+        const int green = position < 0.5 ? 220 :
+            static_cast<int>(220.0 * (1.0 - (position - 0.5) * 2.0));
+        const COLORREF color = RGB(std::clamp(red, 0, 255), std::clamp(green, 0, 255), 0);
+        const int height = std::clamp(
+            static_cast<int>(levels[static_cast<std::size_t>(i)]) * maxHeight / 30, 0, maxHeight);
+        if (height <= 0) continue;
+        const int x = left + i * (barWidth + barGap);
+        fillRect(dc, {x, bottom - height, x + barWidth, bottom}, color);
+    }
+}
+
 void drawImport(HDC dc, const ImportDisplay& progress, const View& view) {
     fillRect(dc, layout::importPanel, kFace);
     drawRaised(dc, layout::importPanel);
     drawText(dc, progress.text, {25, 227, 277, 241}, 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS, kText, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS, kText, kUiFont);
     auto bar = layout::importBar;
     drawSunken(dc, bar);
     fillInset(dc, bar, 2, kFace);
@@ -492,34 +512,31 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas,
     const auto* current = app.playlist().currentTrack();
     const auto captionText = current ? L"-" + current->title + L"*" : L"-Now playing*";
     drawText(dc, captionText, {20, 2, 322, layout::caption.bottom}, 11, true,
-             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kWhite, kUiFont);
     drawCaptionButton(dc, atlas, layout::bounds(Control::Minimize), IconAtlas::Caption::Minimize,
                       pressed(Control::Minimize), hovered(Control::Minimize));
     drawCaptionButton(dc, atlas, layout::bounds(Control::Close), IconAtlas::Caption::Close,
                       pressed(Control::Close), hovered(Control::Close));
 
-    drawMenuBar(dc, view);
+    drawMenuBar(dc, view, atlas);
     drawCover(dc, app.cover(), placeholderCover);
 
-    // Pixel typography: the track title is the dominant line, with a calmer
-    // artist line and a slightly larger album line beneath it.
+    // Original XP proportions, with non-antialiased Tahoma metrics.
     const auto titleText = current && !current->title.empty() ? current->title : L"No track loaded";
-    drawText(dc, titleText, {15, 250, 354, 277}, 20, true,
-             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kPixelFont);
-    std::wstring artist = trackArtist(current);
-    std::transform(artist.begin(), artist.end(), artist.begin(),
-                   [](wchar_t ch) { return ch >= L'a' && ch <= L'z' ? static_cast<wchar_t>(ch - L'a' + L'A') : ch; });
-    drawText(dc, artist, {15, 278, 354, 294}, 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kPixelFont);
+    drawText(dc, titleText, {15, 251, 354, 277}, 18, true,
+             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
+    const std::wstring artist = trackArtist(current);
+    drawText(dc, artist, {15, 278, 354, 295}, 11, true,
+             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
     drawText(dc, current && !current->album.empty() ? current->album : L"Unknown album",
-             {15, 294, 354, 311}, 12, false,
-             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kPixelFont);
+             {15, 295, 354, 310}, 10, false,
+             DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont, true);
 
     // Timeline.
     drawText(dc, formatTime(static_cast<double>(view.timeline.elapsed)), {22, 314, 90, 332}, 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_LEFT, kText, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_LEFT, kText, kUiFont);
     drawText(dc, formatTime(static_cast<double>(view.timeline.duration)), {276, 314, 345, 332}, 10, false,
-             DT_SINGLELINE | DT_VCENTER | DT_RIGHT, kText, kPixelFont);
+             DT_SINGLELINE | DT_VCENTER | DT_RIGHT, kText, kUiFont);
     drawSlider(dc, layout::seekTrack, view.timeline.seek, false, app.duration() > 0);
 
     // Transport: three equal buttons centred inside a recessed well.
@@ -538,8 +555,9 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas,
                             pressed(Control::Next), hovered(Control::Next));
     }
 
-    drawText(dc, L"volume", {24, 399, 90, 416}, 10, false, DT_SINGLELINE | DT_VCENTER | DT_LEFT, kText, kPixelFont);
+    drawText(dc, L"volume", {24, 399, 90, 416}, 10, false, DT_SINGLELINE | DT_VCENTER | DT_LEFT, kText, kUiFont);
     drawSlider(dc, layout::volumeTrack, app.preferences().volume * 10, true, true);
+    drawVisualizer(dc, view.visualizer);
 
     if (app.preferences().showStatus) {
         // Bottom toolbar: etched separator above the row.
@@ -562,13 +580,13 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas,
         fillRect(dc, r, kFace);
         drawSunken(dc, r);
         drawText(dc, app.status(), {r.left + 4, r.top + 1, r.right - 4, r.bottom - 1}, 10, false,
-                 DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kPixelFont);
+                 DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
         drawSpeaker(dc, atlas, layout::bounds(Control::Mute), app.preferences().muted,
                     pressed(Control::Mute), hovered(Control::Mute));
     }
 
     if (view.import) drawImport(dc, *view.import, view);
-    if (view.openMenu >= 0) drawPopup(dc, app, view);
+    if (view.openMenu >= 0) drawPopup(dc, app, view, atlas);
     if (view.focus != Control::None && view.openMenu < 0) {
         auto focus = layout::bounds(view.focus);
         if (InflateRect(&focus, -2, -2) && !DrawFocusRect(dc, &focus))
@@ -604,14 +622,15 @@ bool Canvas::draw(HDC target, const Application& app, const View& view, IconAtla
     }
     const int saved = SaveDC(dc_);
     if (!saved) return false;
-    fillRect(dc_, {0, 0, layout::width, layout::height}, kInsetFace);
-    const int innerWidth = layout::width - 8;
+    fillRect(dc_, {0, 0, layout::width, layout::height}, kDark);
+    fillRect(dc_, {1, 1, layout::width - 1, layout::height - 1}, kInsetFace);
+    const int innerWidth = layout::width - 6;
     const int innerHeight = MulDiv(layout::height, innerWidth, layout::width);
     const int offsetY = (layout::height - innerHeight) / 2;
     const bool mapped = SetMapMode(dc_, MM_ANISOTROPIC) != 0 &&
         SetWindowExtEx(dc_, layout::width, layout::height, nullptr) != FALSE &&
         SetViewportExtEx(dc_, innerWidth, innerHeight, nullptr) != FALSE &&
-        SetViewportOrgEx(dc_, 4, offsetY, nullptr) != FALSE;
+        SetViewportOrgEx(dc_, 3, offsetY, nullptr) != FALSE;
     if (!mapped) {
         RestoreDC(dc_, saved);
         return false;
@@ -630,14 +649,15 @@ bool Canvas::drawPlaylist(HDC target, const Application& app, const View& view,
     if (!target || clientHeight <= 0) return false;
     const int saved = SaveDC(target);
     if (!saved) return false;
-    fillRect(target, {0, 0, layout::playlistWidth, clientHeight}, kInsetFace);
-    const int innerWidth = layout::playlistWidth - 8;
+    fillRect(target, {0, 0, layout::playlistWidth, clientHeight}, kDark);
+    fillRect(target, {1, 1, layout::playlistWidth - 1, clientHeight - 1}, kInsetFace);
+    const int innerWidth = layout::playlistWidth - 6;
     const int innerHeight = MulDiv(clientHeight, innerWidth, layout::playlistWidth);
     const int offsetY = (clientHeight - innerHeight) / 2;
     const bool mapped = SetMapMode(target, MM_ANISOTROPIC) != 0 &&
         SetWindowExtEx(target, layout::playlistWidth, clientHeight, nullptr) != FALSE &&
         SetViewportExtEx(target, innerWidth, innerHeight, nullptr) != FALSE &&
-        SetViewportOrgEx(target, 4, offsetY, nullptr) != FALSE;
+        SetViewportOrgEx(target, 3, offsetY, nullptr) != FALSE;
     if (!mapped) {
         RestoreDC(target, saved);
         return false;

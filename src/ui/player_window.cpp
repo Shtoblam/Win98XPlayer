@@ -314,6 +314,15 @@ void PlayerWindow::refresh() {
         view_.timeline = timeline;
         invalidate(layout::timeline);
     }
+    std::array<std::uint8_t, 16> spectrum{};
+    const auto rawSpectrum = app_.visualizerLevels();
+    for (std::size_t i = 0; i < spectrum.size(); ++i)
+        spectrum[i] = static_cast<std::uint8_t>(std::clamp(
+            static_cast<int>(std::lround(rawSpectrum[i] * 30.0f)), 0, 30));
+    if (spectrum != view_.visualizer) {
+        view_.visualizer = spectrum;
+        invalidate(layout::visualizerFrame);
+    }
     if (view_.focus != Control::None && !visible(view_.focus)) changeFocus(Control::None);
 }
 void PlayerWindow::showMessage(const wchar_t* title, const wchar_t* message, UINT icon) {
@@ -1208,10 +1217,33 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             TrackMouseEvent(&tracking);
             const auto point = designPoint(lParam);
             const auto hovered = controlAt(point);
+            bool menuChanged = false;
+            if (view_.openMenu >= 0) {
+                const int hoveredMenu = layout::menuIndex(hovered);
+                if (hoveredMenu >= 0 && hoveredMenu != view_.openMenu) {
+                    openMenu(hoveredMenu, false);
+                    menuChanged = true;
+                } else {
+                    int row = -1;
+                    const auto& items = menuItems(view_.openMenu);
+                    for (std::size_t i = 0; i < items.size(); ++i) {
+                        if (!items[i].separator &&
+                            layout::contains(layout::popupRow(view_.openMenu, i), point)) {
+                            row = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                    if (row != view_.activeMenuRow) {
+                        view_.activeMenuRow = row;
+                        menuChanged = true;
+                    }
+                }
+            }
             if (view_.hovered != hovered) {
                 view_.hovered = hovered;
-                redraw();
+                menuChanged = true;
             }
+            if (menuChanged) redraw();
             if (drag_ != Control::None && (wParam & MK_LBUTTON)) {
                 updateDrag(point);
                 refresh();

@@ -2,6 +2,7 @@
 
 #include "ui/layout.hpp"
 #include "ui/icon_atlas.hpp"
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -41,6 +42,7 @@ struct View {
     Control pressed = Control::None;
     // Control currently under the pointer; shared by the main and playlist windows.
     Control hovered = Control::None;
+    std::array<std::uint8_t, 16> visualizer{};
 };
 
 class Canvas {
