@@ -1026,11 +1026,16 @@ LRESULT PlayerWindow::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             // DefWindowProc handle the RECT-only form.
             if (wParam) return 0;
             break;
+        case WM_NCACTIVATE:
+            // Keep the activation state, but prevent DefWindowProc from painting
+            // a system frame over our custom, borderless client surface.
+            if (IsIconic(hwnd_)) break;
+            return DefWindowProcW(hwnd_, message, wParam, static_cast<LPARAM>(-1));
         case WM_NCPAINT: return 0;
         case WM_ACTIVATE:
-            // Activation changes can make Windows draw a white non-client strip
-            // around our borderless window; force a full repaint right after.
-            if (LOWORD(wParam) != WA_INACTIVE) forceFullRepaint();
+            // Repaint on both activation and deactivation. Windows may invalidate
+            // the custom client edge while focus moves to another application.
+            if (!IsIconic(hwnd_)) forceFullRepaint();
             break;
         case WM_SYSCOMMAND:
             // No maximize: ignore the system maximise command entirely.
@@ -1256,6 +1261,11 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
         case WM_NCCALCSIZE:
             if (wParam) return 0;
             break;
+        case WM_NCACTIVATE:
+            // Do not let the system redraw a non-client frame on focus changes.
+            // Keep default activation bookkeeping, but suppress its painting.
+            if (IsIconic(hwnd)) break;
+            return DefWindowProcW(hwnd, message, wParam, static_cast<LPARAM>(-1));
         case WM_NCPAINT: return 0;
         case WM_ERASEBKGND: return 1;
         case WM_GETMINMAXINFO: {
@@ -1266,9 +1276,12 @@ LRESULT PlayerWindow::handlePlaylist(HWND hwnd, UINT message, WPARAM wParam, LPA
             return 0;
         }
         case WM_ACTIVATE:
-            if (LOWORD(wParam) != WA_INACTIVE) {
+            // The playlist has a custom client frame too, so refresh it when
+            // either window activation state is entered or left.
+            if (!IsIconic(hwnd)) {
                 playlistDirty_ = true;
                 InvalidateRect(hwnd, nullptr, FALSE);
+                UpdateWindow(hwnd);
             }
             return 0;
         case WM_PAINT: {
