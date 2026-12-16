@@ -188,13 +188,13 @@ bool Application::openCurrent(bool autoplay, bool selectionChanged, double posit
     const auto* track = playlist_.currentTrack();
     if (!track) return false;
     if (selectionChanged) showArtwork();
+    visualizer_.setActive(false);
     const auto hr = media_.open(track->path, autoplay, position, preferences_.volume, preferences_.muted);
     if (FAILED(hr)) {
         visualizer_.setActive(false);
         audioFailure(L"Open audio", hr);
         return false;
     }
-    visualizer_.setActive(autoplay);
     setStatus(L"LOADED: " + track->title);
     return true;
 }
@@ -289,10 +289,7 @@ void Application::play() {
     }
     const auto hr = media_.play();
     if (FAILED(hr)) audioFailure(L"Play", hr);
-    else {
-        visualizer_.setActive(true);
-        if (media_.phase() == PlaybackPhase::Loading) setStatus(L"LOADING AUDIO...");
-    }
+    else if (media_.phase() == PlaybackPhase::Loading) setStatus(L"LOADING AUDIO...");
 }
 
 void Application::pause() {

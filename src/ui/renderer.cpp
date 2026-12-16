@@ -302,7 +302,7 @@ void drawMenuBar(HDC dc, const View& view, IconAtlas& atlas) {
         }
         const RECT label{r.left + 2, r.top + 1, r.right - (selected ? 9 : 2), r.bottom - 1};
         drawText(dc, menuNames[static_cast<std::size_t>(i)], label,
-                 10, false, DT_SINGLELINE | DT_VCENTER | DT_CENTER, kText, kUiFont);
+                 12, false, DT_SINGLELINE | DT_VCENTER | DT_CENTER, kText, kUiFont);
         if (selected)
             atlas.draw(dc, IconAtlas::Mark::Check, {r.right - 10, r.top + 6, r.right - 2, r.top + 14});
     }
@@ -413,7 +413,7 @@ void drawPlaylistWindow(HDC dc, const Playlist& list, const View& view, IconAtla
     }
 
     drawText(dc, std::to_wstring(list.size()) + (list.size() == 1 ? L" track" : L" tracks"),
-             layout::playlistStatusBounds(height), 10, false,
+             layout::playlistStatusBounds(height), 12, true,
              DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
     for (const auto& button : playlistControls(height)) {
         if (button.control == Control::CloseQueue) continue;
@@ -526,10 +526,10 @@ void render(HDC dc, const Application& app, const View& view, IconAtlas& atlas,
     drawText(dc, titleText, {15, 251, 354, 277}, 18, true,
              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
     const std::wstring artist = trackArtist(current);
-    drawText(dc, artist, {15, 278, 354, 295}, 11, true,
+    drawText(dc, artist, {15, 277, 354, 295}, 13, true,
              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont);
     drawText(dc, current && !current->album.empty() ? current->album : L"Unknown album",
-             {15, 295, 354, 310}, 10, false,
+             {15, 295, 354, 312}, 12, false,
              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX, kText, kUiFont, true);
 
     // Timeline.
